@@ -1,0 +1,25 @@
+{"task_id": 1021, "tenant_id": 9001, "dept_id": 3, "visibility": "DEPT", "title": "实现日报导出 Excel"}
+{"task_id": 1088, "tenant_id": 9001, "dept_id": 3, "visibility": "DEPT", "title": "报表导出加水印"}
+{"task_id": 1135, "tenant_id": 9001, "dept_id": 3, "visibility": "DEPT", "title": "任务看板支持拖拽排序"}
+{"task_id": 1201, "tenant_id": 9001, "dept_id": 3, "visibility": "DEPT", "title": "接入企业微信消息通知"}
+{"task_id": 1302, "tenant_id": 9001, "dept_id": 3, "visibility": "DEPT", "title": "风险预警规则首版"}
+{"task_id": 1310, "tenant_id": 9001, "dept_id": 3, "visibility": "DEPT", "title": "效能指标服务性能优化"}
+{"task_id": 1405, "tenant_id": 9001, "dept_id": 3, "visibility": "DEPT", "title": "年终团建活动策划"}
+{"task_id": 1410, "tenant_id": 9001, "dept_id": 3, "visibility": "DEPT", "title": "周报导出 PDF"}
+{"task_id": 1420, "tenant_id": 9001, "dept_id": 3, "visibility": "DEPT", "title": "评论支持 @ 提及"}
+{"task_id": 1430, "tenant_id": 9001, "dept_id": 3, "visibility": "DEPT", "title": "附件上传到 MinIO"}
+{"task_id": 1440, "tenant_id": 9001, "dept_id": 3, "visibility": "DEPT", "title": "SSO 单点登录对接 Keycloak"}
+{"task_id": 1450, "tenant_id": 9001, "dept_id": 3, "visibility": "DEPT", "title": "移动端任务详情页适配"}
+{"task_id": 1460, "tenant_id": 9001, "dept_id": 3, "visibility": "DEPT", "title": "改期审批流程"}
+{"task_id": 1470, "tenant_id": 9001, "dept_id": 3, "visibility": "DEPT", "title": "登录页改版"}
+{"task_id": 1480, "tenant_id": 9001, "dept_id": 3, "visibility": "DEPT", "title": "数据库慢查询治理"}
+{"task_id": 1490, "tenant_id": 9001, "dept_id": 3, "visibility": "DEPT", "title": "接入钉钉机器人告警"}
+{"task_id": 1500, "tenant_id": 9001, "dept_id": 3, "visibility": "DEPT", "title": "Excel 批量导入任务"}
+{"task_id": 1510, "tenant_id": 9001, "dept_id": 3, "visibility": "DEPT", "title": "组织架构同步"}
+{"task_id": 1520, "tenant_id": 9001, "dept_id": 3, "visibility": "DEPT", "title": "新员工入职培训材料"}
+{"task_id": 1530, "tenant_id": 9001, "dept_id": 3, "visibility": "DEPT", "title": "客户回访计划"}
+{"task_id": 2001, "tenant_id": 9001, "dept_id": 5, "visibility": "DEPT", "title": "研发二部：日报导出 CSV"}
+{"task_id": 2002, "tenant_id": 9001, "dept_id": 5, "visibility": "DEPT", "title": "研发二部：看板泳道"}
+{"task_id": 2101, "tenant_id": 9001, "dept_id": 3, "visibility": "PRIVATE", "title": "绩效面谈记录整理"}
+{"task_id": 9001, "tenant_id": 9002, "dept_id": 1, "visibility": "DEPT", "title": "实现日报导出 Excel（他租户）"}
+{"task_id": 9002, "tenant_id": 9002, "dept_id": 1, "visibility": "DEPT", "title": "接入企业微信通知（他租户）"}
