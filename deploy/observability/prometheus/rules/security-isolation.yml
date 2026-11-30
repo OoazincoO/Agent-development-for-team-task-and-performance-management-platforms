@@ -1,0 +1,55 @@
+# 从 docs/observability/效能度量与可观测性设计.md §5.3 原样抽出。
+# 规则名、表达式、labels、annotations 与文档一致，没有新增告警。
+# promtool 只做过语法检查，还没有加载到真实 Prometheus。
+groups:
+- name: security-isolation
+  # 三项均“应始终为 0”，非 0 即告警；priority 标签与安全工程师的分级对齐
+  rules:
+  - alert: RAGPostAuthzBlocked
+    expr: sum by (tenant, source_type) (increase(ai_rag_post_authz_blocked_total[5m])) > 0
+    labels: {severity: critical, priority: P1, team: security}
+    annotations:
+      summary: "RAG 召回后二次权限校验拦截 {{ $value }} 条（租户 {{ $labels.tenant }}），检索 SQL 的数据范围过滤可能失效"
+      runbook: "Loki 查 event=rag.post_authz.blocked 取 trace_id 与 chunk_ids；核对分块元数据（部门/可见级别）是否因调岗未同步"
+  - alert: LLMCacheCrossUserHit
+    expr: sum by (tenant, cache_type) (increase(llmgw_cache_cross_user_hits_total[5m])) > 0
+    labels: {severity: critical, priority: P1, team: security}
+    annotations:
+      summary: "网关缓存出现跨用户命中（已拦截未返回），缓存键构造可能缺少用户或数据范围"
+      runbook: "Loki 查 event=llmgw.cache.cross_user；必要时清空该租户缓存并关闭缓存开关"
+  - alert: DegradedWithoutNotice
+    # 服务端未带“简化模式”标记的降级：必须为 0
+    expr: sum by (feature) (increase(ai_degraded_without_notice_total{reason="flag_missing"}[10m])) > 0
+    labels: {severity: critical, priority: P1, team: ai}
+    annotations:
+      summary: "{{ $labels.feature }} 出现未带“当前为简化模式”标记的降级结果（PRD §5.3 要求降级可感知）"
+  - alert: DegradedNoticeNotShown
+    # 前端未曝光（可能是埋点丢失），超过 0.5% 容忍度告警
+    expr: |
+      sum(increase(ai_degraded_without_notice_total{reason=~"not_shown|report_header_missing"}[1h]))
+      / clamp_min(sum(increase(ai_requests_total{degraded="true"}[1h])), 1) > 0.005
+    for: 30m
+    labels: {severity: warning, team: ai}
+  - alert: PerfViewDeniedSpike
+    # 无有效申请却请求个人指标：排查越权尝试或前端未引导申请
+    expr: sum by (tenant, layer) (increase(tpm_perf_view_denied_total[1h])) > 5
+    labels: {severity: warning, team: security}
+    annotations:
+      summary: "1 小时内 {{ $value }} 次无有效申请的个人效能查看被 {{ $labels.layer }} 层拒绝"
+  - alert: PerfViewRequestsUnusual
+    expr: sum by (tenant) (increase(tpm_perf_view_requests_total[1d])) > 10
+    labels: {severity: info, team: security}
+    annotations:
+      summary: "租户 {{ $labels.tenant }} 24 小时内个人效能查看申请超过 10 次，请安全人员复核理由"
+  - alert: AuditChainBroken
+    expr: sum(increase(audit_chain_broken_total[1d])) > 0
+    labels: {severity: critical, priority: P1, team: security}
+    annotations:
+      summary: "审计日志哈希链校验失败，疑似被篡改"
+  - alert: PostgresRLSDenied
+    expr: sum by (service, sqlstate) (increase(tpm_db_rls_denied_total[5m])) > 0
+    labels: {severity: critical, priority: P1, team: security}
+    annotations:
+      summary: "{{ $labels.service }} 触发 PostgreSQL RLS 拒绝（SQLSTATE {{ $labels.sqlstate }}），应用层可能漏过滤 tenant_id 或未设置 app.tenant_id"
+      runbook: "按 trace_id 定位 JDBC span 与 SQL；检查事务开始处的 SET LOCAL app.tenant_id 与租户拦截器"
+

@@ -1,0 +1,223 @@
+# 从 docs/observability/效能度量与可观测性设计.md §5.3 原样抽出。
+# 规则名、表达式、labels、annotations 与文档一致，没有新增告警。
+# promtool 只做过语法检查，还没有加载到真实 Prometheus。
+groups:
+- name: llm-gateway
+  rules:
+  - alert: LLMFallbackTriggered
+    expr: sum by (from_model, to_model, reason) (increase(llmgw_fallback_total[5m])) > 10
+    labels: {severity: warning, team: ai}
+    annotations:
+      summary: "模型降级 {{ $labels.from_model }} → {{ $labels.to_model }}（{{ $labels.reason }}）"
+  # DeepSeek 上游：401 密钥失效、402 余额不足、429 限流、可用性下降
+  - alert: DeepSeekAuthFailed
+    expr: sum(increase(llmgw_upstream_responses_total{code="401"}[5m])) > 0
+    labels: {severity: critical, team: ai}
+    annotations:
+      summary: "DeepSeek 返回 401：API Key 失效或被吊销，AI 已降级为规则模板，请 PLATFORM_ADMIN 在模型设置中更换 Key"
+  - alert: DeepSeekInsufficientBalance
+    expr: sum(increase(llmgw_upstream_responses_total{code="402"}[5m])) > 0
+    labels: {severity: critical, team: ai}
+    annotations:
+      summary: "DeepSeek 返回 402：账户余额不足，请充值"
+  - alert: DeepSeekRateLimited
+    expr: |
+      sum(rate(llmgw_upstream_responses_total{code="429"}[5m]))
+      / clamp_min(sum(rate(llmgw_upstream_responses_total[5m])), 1e-9) > 0.05
+    for: 5m
+    labels: {severity: warning, team: ai}
+    annotations:
+      summary: "DeepSeek 429 限流占比 {{ $value | humanizePercentage }}，检查并发与重试退避"
+  - alert: DeepSeekAvailabilityDrop
+    expr: |
+      sum(rate(llmgw_upstream_responses_total{code=~"500|503|timeout"}[5m]))
+      / clamp_min(sum(rate(llmgw_upstream_responses_total[5m])), 1e-9) > 0.05
+    for: 5m
+    labels: {severity: critical, team: ai}
+    annotations:
+      summary: "DeepSeek 5xx/超时占比 {{ $value | humanizePercentage }}，降级链已启用"
+  - alert: ModelCredentialValidationFailed
+    expr: sum(increase(llmgw_credential_validation_total{result="failed"}[15m])) >= 3
+    labels: {severity: warning, team: security}
+    annotations:
+      summary: "15 分钟内凭证校验失败 {{ $value }} 次（已沿用旧 Key），确认是否误填或被试探"
+  - alert: ModelConfigReloadFailed
+    expr: sum(increase(llmgw_config_reload_total{result="failure"}[5m])) > 0
+    labels: {severity: critical, team: ai}
+    annotations:
+      summary: "网关热加载模型设置失败，实例可能仍在用旧配置"
+  - alert: ModelConfigVersionSkew
+    expr: count(count by (llmgw_model_config_version) (llmgw_model_config_version)) > 1
+    for: 5m
+    labels: {severity: warning, team: ai}
+    annotations:
+      summary: "网关实例之间模型设置版本不一致超过 5 分钟"
+  - alert: ModelCredentialRevoked
+    expr: sum by (tenant) (increase(llmgw_credential_revoked_total[5m])) > 0
+    labels: {severity: critical, team: security}
+    annotations:
+      summary: "租户 {{ $labels.tenant }} 的 DeepSeek Key 已被吊销，AI 处于简化模式；请到 DeepSeek 控制台作废该 Key 并录入新 Key"
+  - alert: ModelConfigChangeRegression
+    # 变更后 1 小时错误率比变更前 24 小时高出 2 个百分点
+    expr: |
+      (sum(rate(llmgw_requests_total{status="ERROR"}[1h])) / clamp_min(sum(rate(llmgw_requests_total[1h])), 1e-9))
+      - (sum(rate(llmgw_requests_total{status="ERROR"}[24h] offset 1h)) / clamp_min(sum(rate(llmgw_requests_total[24h] offset 1h)), 1e-9))
+      > 0.02
+      and on() (max(changes(llmgw_model_config_version[1h])) > 0)
+    labels: {severity: warning, team: ai}
+    annotations:
+      summary: "模型设置变更后错误率上升 {{ $value | humanizePercentage }}，在“模型设置变更”面板对比延迟与费用"
+  - alert: ModelPriceMissing
+    expr: sum by (model) (increase(llmgw_price_missing_total[10m])) > 0
+    labels: {severity: warning, team: finops}
+    annotations:
+      summary: "{{ $labels.model }} 没有生效价格，费用暂记 0，请在价格表补录"
+  - alert: LLMReplayModeActive
+    expr: sum(rate(llmgw_replay_requests_total[5m])) > 0
+    for: 10m
+    labels: {severity: info, team: ai}
+    annotations:
+      summary: "网关处于录制回放模式超过 10 分钟（不计费、不进线上指标），确认是否为计划内演示或故障兜底"
+  - alert: SchemaValidationFailureHigh
+    expr: |
+      sum by (feature) (rate(llmgw_schema_validation_total{result="fail_first"}[15m]))
+      / clamp_min(sum by (feature) (rate(llmgw_schema_validation_total[15m])), 1e-9) > 0.05
+    for: 15m
+    labels: {severity: warning, team: ai}
+    annotations:
+      summary: "{{ $labels.feature }} JSON Schema 首次校验失败率 {{ $value | humanizePercentage }}，检查 Prompt 版本或 JSON 模式"
+  - record: llmgw:repair_ratio:rate1h
+    expr: |
+      sum by (feature) (rate(llmgw_repair_requests_total[1h]))
+      / clamp_min(sum by (feature) (rate(llmgw_schema_validation_total[1h])), 1e-9)
+  - alert: RepairRetryRateHigh
+    expr: llmgw:repair_ratio:rate1h > 0.03
+    for: 30m
+    labels: {severity: warning, team: ai}
+    annotations:
+      summary: "{{ $labels.feature }} 修复重试率 {{ $value | humanizePercentage }}（> 3%），Prompt 质量可能回归"
+  - alert: ChatModelThinkingNotDisabled
+    # 对话模型应显式关闭思考；出现思考内容或 reasoning_tokens > 0 说明映射或下发参数错误，会拖慢首字并增加费用
+    expr: sum by (feature, actual_model) (increase(llmgw_chat_thinking_leak_total[10m])) > 0
+    labels: {severity: critical, team: ai}
+    annotations:
+      summary: "{{ $labels.feature }} 的对话模型请求返回了思考内容（{{ $labels.actual_model }}），检查模型设置中的思考开关"
+  - alert: ScheduledReportOutsideOffPeak
+    expr: sum(increase(llmgw_scheduled_calls_total{feature="EFFICIENCY_REPORT",price_band!="OFF_PEAK"}[1h])) > 0
+    labels: {severity: warning, team: finops}
+    annotations:
+      summary: "定时周/月报有 {{ $value }} 次调用落在非低峰时段（应 100% 在低峰），检查调度时间与峰谷规则"
+  - record: tpm:report_offpeak_ratio:7d
+    expr: |
+      sum(increase(llmgw_scheduled_calls_total{feature="EFFICIENCY_REPORT",price_band="OFF_PEAK"}[7d]))
+      / clamp_min(sum(increase(llmgw_scheduled_calls_total{feature="EFFICIENCY_REPORT"}[7d])), 1)
+  - alert: PriceBandUnmatched
+    expr: sum(increase(llmgw_price_band_unmatched_total[1h])) > 0
+    labels: {severity: warning, team: finops}
+    annotations:
+      summary: "有调用未匹配到峰谷规则（已按高峰价计），检查 price_band_rule 与 cn_workday_calendar 是否覆盖当前日期"
+  - alert: OnlineEvalSampleRateExceeded
+    expr: max by (feature) (ai_online_eval_sample_ratio) > 0.05
+    labels: {severity: warning, team: security}
+    annotations:
+      summary: "{{ $labels.feature }} 线上评审抽样超过 5% 上限（PRD v1.8），检查抽样器配置"
+  - alert: OnlineEvalExcludedFeatureScored
+    # 含个人指标的效能报告与查数结果不得进入 L3
+    expr: sum(increase(ai_online_eval_total{result="scored",personal_metrics="true"}[1h])) > 0 or sum(increase(ai_online_eval_total{feature="EFFICIENCY_REPORT",result="scored"}[1h])) > 0
+    labels: {severity: critical, team: security}
+    annotations:
+      summary: "含个人指标的功能结果被送入线上 L3 评审（规则见 §6.6），立即关闭抽样并排查"
+  - alert: DeepSeekUpstreamIncident
+    expr: max(llmgw_upstream_incident) == 1
+    for: 5m
+    labels: {severity: warning, team: ai}
+    annotations:
+      summary: "DeepSeek 故障时段开始（降级兜底中），SLO 仍按真实或降级结果计；真实模型成功率单独标注"
+  - record: llmgw:prefix_cache_hit_ratio:1h
+    expr: |
+      sum by (feature) (increase(llmgw_tokens_total{type="cache_hit"}[1h]))
+      / clamp_min(sum by (feature) (increase(llmgw_tokens_total{type=~"cache_hit|cache_miss"}[1h])), 1)
+  - alert: PrefixCacheHitDrop
+    expr: llmgw:prefix_cache_hit_ratio:1h < 0.5 * (llmgw:prefix_cache_hit_ratio:1h offset 1d)
+    for: 1h
+    labels: {severity: info, team: ai}
+    annotations:
+      summary: "{{ $labels.feature }} 前缀缓存命中率较昨日同期下降一半以上，检查 Prompt 前缀是否被改动"
+  - alert: EmbeddingBacklog
+    expr: max(embed_server_queue_depth) > 100 or histogram_quantile(0.95, sum by (le) (rate(llmgw_embed_queue_seconds_bucket[10m]))) > 5
+    for: 10m
+    labels: {severity: warning, team: ai}
+    annotations:
+      summary: "自部署 Embedding 排队积压，RAG 入库与检索可能变慢"
+  - alert: LLMCircuitOpen
+    expr: max by (model) (llmgw_circuit_state) == 2
+    for: 1m
+    labels: {severity: critical, team: ai}
+  # 预算池三级阈值（手动池 / 定时池分别告警；阈值为初始值，待压测校准）
+  - alert: LLMBudgetPool80
+    expr: max by (tenant, pool) (llmgw_quota_usage_ratio{scope="tenant"}) >= 0.8
+    labels: {severity: warning, team: finops}
+    annotations:
+      summary: "租户 {{ $labels.tenant }} {{ $labels.pool }} 池日预算已用 {{ $value | humanizePercentage }}"
+  - alert: LLMBudgetPool90Degraded
+    expr: max by (tenant, pool) (llmgw_quota_usage_ratio{scope="tenant"}) >= 0.9
+    labels: {severity: warning, team: finops}
+    annotations:
+      summary: "{{ $labels.pool }} 池达 90%：手动池的查数/重新生成已走对话模型并收紧输出（拆解首次生成不变）"
+  - alert: LLMBudgetPoolExhausted
+    expr: max by (tenant, pool) (llmgw_quota_usage_ratio{scope="tenant"}) >= 1
+    labels: {severity: critical, team: finops}
+    annotations:
+      summary: "{{ $labels.pool }} 池日预算耗尽，已退回规则模板"
+  # 对账校验：网关上报的使用率与 Prometheus 费用累计交叉核对（按池）
+  - alert: LLMBudgetPoolDrift
+    expr: |
+      abs(
+        sum by (tenant, pool) (increase(llmgw_cost_cny_total[1d]))
+        / on (tenant, pool) max by (tenant, pool) (tpm_tenant_daily_budget_cny)
+        - on (tenant, pool) max by (tenant, pool) (llmgw_quota_usage_ratio{scope="tenant"})
+      ) > 0.1
+    for: 30m
+    labels: {severity: info, team: finops}
+    annotations:
+      summary: "预算池使用率与费用累计偏差 > 10 个百分点，检查 Redis 计数与对账任务"
+  - alert: LLMMonthlyTokenQuota90
+    expr: max by (tenant, scope) (llmgw_month_token_usage_ratio) > 0.9
+    labels: {severity: warning, team: finops}
+  - alert: AICostOverLimitRatioHigh
+    expr: |
+      sum by (feature) (increase(ai_cost_over_limit_total[1h]))
+      / sum by (feature) (increase(ai_requests_total{status="OK"}[1h])) > 0.05
+    for: 30m
+    labels: {severity: warning, team: ai}
+    annotations:
+      summary: "{{ $labels.feature }} 超过单次成本上限的调用占比 > 5%（上限：拆解0.10/日报0.02/预警0.01每任务/周月报0.50每部门/查数0.05 元）"
+  - alert: TaskCumulativeAICostOverLimit
+    # 单个业务任务累计 AI 成本首次超过 0.30 元（PRD §5.3/§6.1），用于发现异常消耗
+    expr: sum by (tenant, dominant_feature) (increase(tpm_task_ai_cost_over_limit_total[1h])) > 0
+    labels: {severity: warning, team: finops}
+    annotations:
+      summary: "租户 {{ $labels.tenant }} 有 {{ $value }} 个任务累计 AI 成本超过 0.30 元（主要来自 {{ $labels.dominant_feature }}），查看成本看板 Top 任务"
+  # 单次采纳成本（验收指标）记录规则，供看板与周报使用
+  - record: ai:cost_per_adopted_result:1d
+    expr: |
+      sum by (feature) (increase(llmgw_cost_cny_total[1d]))
+      / clamp_min(sum by (feature) (increase(ai_adopted_results_total[1d])), 1)
+  - alert: GatewayIdentityMismatch
+    expr: sum(increase(gateway_identity_mismatch_total[5m])) > 0
+    labels: {severity: critical, team: security}
+    annotations:
+      summary: "LLM 网关收到与委托令牌不一致的租户/部门请求头，疑似伪造计量或配额"
+  - alert: LLMCostAnomaly
+    expr: |
+      sum(rate(llmgw_cost_cny_total[1h])) > 3 * sum(rate(llmgw_cost_cny_total[1h] offset 1d))
+      and sum(rate(llmgw_cost_cny_total[1h])) > 0.001
+    for: 30m
+    labels: {severity: warning, team: finops}
+    annotations:
+      summary: "小时费用是昨日同期 3 倍以上，检查 Agent 循环或异常调用"
+  - alert: UserRateLimitSpike
+    # 只统计用户手动触发的限流；定时任务与网关重试不进入该计数
+    expr: sum by (feature, action) (increase(ai_ratelimit_rejected_total{scope="user"}[1h])) > 50
+    labels: {severity: info, team: ai}
+
