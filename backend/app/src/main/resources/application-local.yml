@@ -1,0 +1,11 @@
+app:
+  crypto:
+    generate-if-missing: true
+  jwt:
+    generate-if-missing: true
+  refresh:
+    cookie-secure: false
+  bootstrap:
+    enabled: true
+  openapi:
+    public: true
