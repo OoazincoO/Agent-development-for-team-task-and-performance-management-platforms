@@ -1,0 +1,85 @@
+server:
+  port: 8080
+  forward-headers-strategy: none
+
+spring:
+  application:
+    name: teamtask-backend
+  autoconfigure:
+    exclude: org.springframework.boot.autoconfigure.security.servlet.UserDetailsServiceAutoConfiguration
+  jackson:
+    time-zone: Asia/Shanghai
+  flyway:
+    enabled: false
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD:local-demo-only}
+      timeout: 2s
+  mvc:
+    problemdetails:
+      enabled: false
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      show-details: never
+
+app:
+  datasource:
+    migrator:
+      url: jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/${POSTGRES_DB:teamtask}
+      username: ${POSTGRES_USER:teamtask}
+      password: ${POSTGRES_PASSWORD:local-demo-only}
+    app:
+      url: jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/${POSTGRES_DB:teamtask}
+      username: ${APP_DB_USER:app_rw}
+      password: ${APP_DB_PASSWORD:local-demo-only}
+  crypto:
+    key-base64: ${DATA_ENCRYPTION_KEY_BASE64:}
+    key-path: ${DATA_ENCRYPTION_KEY_PATH:.local/data-key.bin}
+    generate-if-missing: false
+  jwt:
+    issuer: teamtask
+    access-token-ttl: 15m
+    private-key-path: ${JWT_PRIVATE_KEY_PATH:.local/jwt-private.pem}
+    public-key-path: ${JWT_PUBLIC_KEY_PATH:.local/jwt-public.pem}
+    generate-if-missing: false
+    in-memory: false
+  refresh:
+    ttl: 7d
+    cookie-name: refresh_token
+    csrf-cookie-name: csrf_token
+    cookie-secure: true
+    cookie-path: /api/v1/auth
+  security:
+    bcrypt-strength: 10
+    max-failures: 5
+    lock-duration: 15m
+    captcha-after-failures: 2
+    ip-max-attempts: 60
+    ip-window: 15m
+    captcha-ip-max-per-minute: 30
+  bootstrap:
+    enabled: false
+    tenant-code: demo
+    tenant-name: 演示租户
+    admin-email: admin@example.com
+    leader-email: leader@example.com
+    employee-email: employee@example.com
+    password: ${BOOTSTRAP_ADMIN_PASSWORD:}
+  openapi:
+    public: false
+  cors:
+    allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5173}
+  snowflake:
+    worker-id: ${SNOWFLAKE_WORKER_ID:1}
+
+logging:
+  pattern:
+    console: "%d{yyyy-MM-dd'T'HH:mm:ss.SSSXXX} %-5level [%X{traceId}] %logger{36} - %msg%n"

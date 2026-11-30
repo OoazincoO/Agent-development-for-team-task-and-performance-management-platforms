@@ -66,19 +66,22 @@ jobs:
       - name: Python syntax check
         run: python3 -m compileall -q eval/scorers eval/tools
 
-  # 业务代码落地后再添加独立 job，不要让当前骨架因为缺少 pom.xml 或 package.json 失败。
-  #
-  # backend:
-  #   name: backend
-  #   runs-on: ubuntu-latest
-  #   steps:
-  #     - uses: actions/checkout@v4
-  #     - uses: actions/setup-java@v4
-  #       with:
-  #         distribution: temurin
-  #         java-version: "21"
-  #     - run: ./mvnw -q verify
-  #       working-directory: backend
+  backend:
+    name: backend
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+      - name: Build and test
+        working-directory: backend
+        run: ./mvnw -B verify
+
+  # frontend 仍是占位，落地后再添加独立 job，不要让骨架因为缺少 package.json 失败。
   #
   # frontend:
   #   name: frontend
