@@ -66,7 +66,23 @@ jobs:
       - name: Python syntax check
         run: python3 -m compileall -q eval/scorers eval/tools
 
-  # 业务代码落地后再添加独立 job，不要让当前骨架因为缺少 pom.xml 或 package.json 失败。
+  ai-assistant:
+    name: ai-assistant
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+      - name: Verify ai-assistant
+        working-directory: ai-assistant
+        env:
+          DOCKER_API_VERSION: "1.44"
+        run: ./mvnw -B verify
+
+  # backend / frontend 落地后再添加对应 job。
   #
   # backend:
   #   name: backend

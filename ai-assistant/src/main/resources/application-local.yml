@@ -1,0 +1,6 @@
+# 本地与 docker compose 演示。模型调用与业务写入都走进程内 Mock。
+ai:
+  gateway:
+    mode: mock
+  business:
+    mode: mock
