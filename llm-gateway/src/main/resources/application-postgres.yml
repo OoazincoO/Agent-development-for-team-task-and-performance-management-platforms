@@ -1,0 +1,10 @@
+# 启用方式：SPRING_PROFILES_ACTIVE=postgres
+# 数据源由 PostgresPersistenceConfig 手工创建（默认排除了 DataSource 自动配置，方便无库启动 Mock）。
+spring:
+  datasource:
+    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/${POSTGRES_DB:teamtask}}
+    username: ${POSTGRES_USER:teamtask}
+    password: ${POSTGRES_PASSWORD:local-demo-only}
+    hikari:
+      maximum-pool-size: 5
+      connection-timeout: 5000

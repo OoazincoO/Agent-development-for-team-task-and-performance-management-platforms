@@ -8,7 +8,7 @@
 |---|---|
 | `backend/` | Spring Boot 3 / Java 21 模块化单体（占位） |
 | `ai-assistant/` | AI 助手服务（占位）。提示词放在 `src/main/resources/prompts/` |
-| `llm-gateway/` | LLM 网关服务（占位） |
+| `llm-gateway/` | LLM 网关（Java 21 / Spring Boot 3）。默认 Mock，见该目录 README |
 | `frontend/` | Vue 3 + TypeScript + Vite + Element Plus + Pinia + ECharts + vue-draggable-plus（占位） |
 | `deploy/` | 演示用 Docker Compose。观测组件目录为 `deploy/observability/` |
 | `eval/` | 评测数据集、评分器（`eval/scorers`）和数据集工具（`eval/tools`） |
