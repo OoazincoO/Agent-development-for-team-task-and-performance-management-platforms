@@ -1,0 +1,69 @@
+server:
+  port: ${SERVER_PORT:8080}
+  error:
+    include-stacktrace: never
+    include-message: never
+
+spring:
+  application:
+    name: ai-assistant
+  datasource:
+    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/${POSTGRES_DB:teamtask}}
+    username: ${SPRING_DATASOURCE_USERNAME:ai_rw}
+    password: ${SPRING_DATASOURCE_PASSWORD:${AI_DB_PASSWORD:local-demo-only}}
+    hikari:
+      maximum-pool-size: 10
+      pool-name: ai-assistant
+  flyway:
+    enabled: true
+    user: ${SPRING_FLYWAY_USER:${POSTGRES_USER:teamtask}}
+    password: ${SPRING_FLYWAY_PASSWORD:${POSTGRES_PASSWORD:local-demo-only}}
+    schemas: ai,obs
+    default-schema: ai
+    table: flyway_schema_history_ai
+    create-schemas: true
+    clean-disabled: true
+    placeholders:
+      aiRwPassword: ${AI_DB_PASSWORD:local-demo-only}
+  jackson:
+    default-property-inclusion: non_null
+  mvc:
+    async:
+      request-timeout: 65s
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,prometheus,info
+  endpoint:
+    health:
+      show-details: never
+      probes:
+        enabled: true
+
+ai:
+  security:
+    mode: ${AI_AUTH_MODE:hmac}
+    hmac-secret: ${AI_AUTH_HMAC_SECRET:local-demo-only-auth-secret}
+  draft-key: ${AI_DRAFT_KEY:MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=}
+  gateway:
+    mode: ${AI_GATEWAY_MODE:mock}
+    base-url: ${LLM_GATEWAY_BASE_URL:http://localhost:8090}
+  business:
+    mode: ${AI_BUSINESS_MODE:mock}
+    base-url: ${BUSINESS_API_BASE_URL:http://localhost:8081}
+  timeout:
+    decompose: 30s
+    daily: 15s
+    idle: 5s
+    tool: 3s
+  prompt:
+    decompose-version: decompose.system@v1
+    daily-version: daily_report.system@v1
+
+logging:
+  level:
+    root: info
+    com.teamtask.aiassistant: info
+    org.springframework.jdbc: info
