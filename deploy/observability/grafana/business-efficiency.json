@@ -1,0 +1,1618 @@
+{
+  "uid": "tpm-business-efficiency",
+  "title": "业务效能看板",
+  "description": "面向部门主管 / 超管。数据源是 PostgreSQL 汇总表和 Prometheus Gauge。Starter，尚未在真实环境验证。",
+  "tags": [
+    "tpm",
+    "business",
+    "starter"
+  ],
+  "timezone": "Asia/Shanghai",
+  "schemaVersion": 39,
+  "version": 1,
+  "editable": true,
+  "fiscalYearStartMonth": 0,
+  "graphTooltip": 1,
+  "refresh": "1m",
+  "time": {
+    "from": "now-84d",
+    "to": "now"
+  },
+  "timepicker": {},
+  "links": [
+    {
+      "title": "业务效能看板",
+      "type": "link",
+      "url": "/d/tpm-business-efficiency",
+      "keepTime": true
+    },
+    {
+      "title": "AI 运行看板",
+      "type": "link",
+      "url": "/d/tpm-ai-runtime",
+      "keepTime": true
+    },
+    {
+      "title": "成本看板",
+      "type": "link",
+      "url": "/d/tpm-cost",
+      "keepTime": true
+    }
+  ],
+  "annotations": {
+    "list": [
+      {
+        "builtIn": 1,
+        "datasource": {
+          "type": "grafana",
+          "uid": "-- Grafana --"
+        },
+        "enable": true,
+        "hide": true,
+        "iconColor": "rgba(0, 211, 255, 1)",
+        "name": "Annotations & Alerts",
+        "type": "dashboard"
+      },
+      {
+        "name": "AI 上线日",
+        "datasource": {
+          "type": "grafana-postgresql-datasource",
+          "uid": "${postgres}"
+        },
+        "enable": true,
+        "iconColor": "yellow",
+        "target": {
+          "refId": "Anno",
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT (substring(${ai_launch:singlequote} from '^[0-9]{4}-[0-9]{2}-[0-9]{2}') || ' 00:00:00+08')::timestamptz AS time,\n       'AI 上线日' AS text\nWHERE ${ai_launch:singlequote} ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'"
+        }
+      }
+    ]
+  },
+  "templating": {
+    "list": [
+      {
+        "name": "postgres",
+        "label": "PostgreSQL",
+        "type": "datasource",
+        "query": "grafana-postgresql-datasource",
+        "refresh": 1,
+        "current": {}
+      },
+      {
+        "name": "prometheus",
+        "label": "Prometheus",
+        "type": "datasource",
+        "query": "prometheus",
+        "refresh": 1,
+        "current": {}
+      },
+      {
+        "name": "tenant",
+        "label": "租户",
+        "type": "constant",
+        "query": "1",
+        "current": {
+          "text": "1",
+          "value": "1"
+        },
+        "hide": 2,
+        "description": "演示占位。正式环境从登录态注入，不在界面上改。"
+      },
+      {
+        "name": "dept",
+        "label": "部门",
+        "type": "query",
+        "datasource": {
+          "type": "grafana-postgresql-datasource",
+          "uid": "${postgres}"
+        },
+        "query": "SELECT DISTINCT dept_id::text FROM obs.metric_daily_dept WHERE tenant_id::text = ${tenant:singlequote} ORDER BY 1",
+        "includeAll": true,
+        "multi": true,
+        "refresh": 1,
+        "sort": 1,
+        "current": {
+          "text": "All",
+          "value": "$__all",
+          "selected": true
+        }
+      },
+      {
+        "name": "period",
+        "label": "周期",
+        "type": "custom",
+        "query": "week : 周,month : 月",
+        "options": [
+          {
+            "text": "周",
+            "value": "week",
+            "selected": true
+          },
+          {
+            "text": "月",
+            "value": "month",
+            "selected": false
+          }
+        ],
+        "current": {
+          "text": "周",
+          "value": "week",
+          "selected": true
+        }
+      },
+      {
+        "name": "caliber",
+        "label": "口径",
+        "type": "custom",
+        "query": "both : 基线与当前",
+        "options": [
+          {
+            "text": "基线与当前",
+            "value": "both",
+            "selected": true
+          }
+        ],
+        "current": {
+          "text": "基线与当前",
+          "value": "both",
+          "selected": true
+        },
+        "description": "关键指标卡同时给出基线与当前延期率。日汇总里当前口径列只在 metric_daily_user。"
+      },
+      {
+        "name": "ai_launch",
+        "label": "AI 上线日",
+        "type": "textbox",
+        "query": "",
+        "current": {
+          "text": "",
+          "value": ""
+        },
+        "description": "YYYY-MM-DD。留空不标注。文档没有规定具体上线日。"
+      }
+    ]
+  },
+  "panels": [
+    {
+      "type": "text",
+      "title": "说明",
+      "description": "",
+      "options": {
+        "mode": "markdown",
+        "content": "这是 **starter** 看板，按设计文档 §4.3「业务效能看板」搭的，还没有对真实 PostgreSQL / Prometheus 跑过。\n\n比率来自 `obs.metric_daily_dept` / `obs.metric_daily_user` 的日汇总列。延期率的日汇总是「未按时 / 到期」近似，待验收待定没有单列，精确 SQL 在设计文档 §2.7。\n\n周转时长这里是自然时长的中位数和 P85。§1.2 B4 对外要展示工作日，starter 还没接 `obs.work_calendar`。\n\n人数或任务数 &lt; 5 时，正式口径不展示百分比（§1.1）。本看板仍给出比值，方便演示。个人下钻靠数据源账号和 RLS。"
+      },
+      "id": 1,
+      "gridPos": {
+        "h": 4,
+        "w": 24,
+        "x": 0,
+        "y": 0
+      }
+    },
+    {
+      "id": 2,
+      "type": "row",
+      "title": "关键指标",
+      "collapsed": false,
+      "panels": [],
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 4
+      }
+    },
+    {
+      "type": "stat",
+      "title": "完成率",
+      "description": "B1。到期有效任务中已完成数 / 到期有效任务数，用日汇总 due_done_cnt / due_valid_cnt。目标 ≥ 85%（建议初始值）。",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "${postgres}"
+          },
+          "rawSql": "SELECT COALESCE(SUM(due_done_cnt)::float / NULLIF(SUM(due_valid_cnt), 0), 0) AS completion_rate\nFROM obs.metric_daily_dept\nWHERE tenant_id::text IN (${tenant:singlequote}) AND dept_id::text IN (${dept:singlequote}) AND stat_date >= date_trunc(\n  CASE WHEN ${period:singlequote} = 'month' THEN 'month' ELSE 'week' END,\n  (now() AT TIME ZONE 'Asia/Shanghai')\n)::date AND stat_date < date_trunc(\n  CASE WHEN ${period:singlequote} = 'month' THEN 'month' ELSE 'week' END,\n  (now() AT TIME ZONE 'Asia/Shanghai')\n)::date\n  + CASE WHEN ${period:singlequote} = 'month' THEN interval '1 month' ELSE interval '7 days' END",
+          "format": "table",
+          "editorMode": "code",
+          "rawQuery": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 0.85
+              }
+            ]
+          },
+          "decimals": 1,
+          "min": 0,
+          "max": 1
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "area",
+        "textMode": "auto",
+        "justifyMode": "auto"
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "${postgres}"
+      },
+      "id": 3,
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 0,
+        "y": 5
+      }
+    },
+    {
+      "type": "stat",
+      "title": "按时完成率",
+      "description": "B2。周期内完成且按时的任务 / 周期内完成的任务，用 done_ontime_cnt / done_cnt。目标 ≥ 80%。",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "${postgres}"
+          },
+          "rawSql": "SELECT COALESCE(SUM(done_ontime_cnt)::float / NULLIF(SUM(done_cnt), 0), 0) AS ontime_rate\nFROM obs.metric_daily_dept\nWHERE tenant_id::text IN (${tenant:singlequote}) AND dept_id::text IN (${dept:singlequote}) AND stat_date >= date_trunc(\n  CASE WHEN ${period:singlequote} = 'month' THEN 'month' ELSE 'week' END,\n  (now() AT TIME ZONE 'Asia/Shanghai')\n)::date AND stat_date < date_trunc(\n  CASE WHEN ${period:singlequote} = 'month' THEN 'month' ELSE 'week' END,\n  (now() AT TIME ZONE 'Asia/Shanghai')\n)::date\n  + CASE WHEN ${period:singlequote} = 'month' THEN interval '1 month' ELSE interval '7 days' END",
+          "format": "table",
+          "editorMode": "code",
+          "rawQuery": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 0.8
+              }
+            ]
+          },
+          "decimals": 1,
+          "min": 0,
+          "max": 1
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "area",
+        "textMode": "auto",
+        "justifyMode": "auto"
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "${postgres}"
+      },
+      "id": 4,
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 4,
+        "y": 5
+      }
+    },
+    {
+      "type": "stat",
+      "title": "延期率（基线）",
+      "description": "B3 基线口径的日汇总近似：1 - due_ontime_cnt / due_valid_cnt。精确判定（含待验收待定、ABANDONED）见 §2.7。目标 ≤ 15%。",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "${postgres}"
+          },
+          "rawSql": "SELECT COALESCE(1 - SUM(due_ontime_cnt)::float / NULLIF(SUM(due_valid_cnt), 0), 0) AS delay_rate_baseline\nFROM obs.metric_daily_dept\nWHERE tenant_id::text IN (${tenant:singlequote}) AND dept_id::text IN (${dept:singlequote}) AND stat_date >= date_trunc(\n  CASE WHEN ${period:singlequote} = 'month' THEN 'month' ELSE 'week' END,\n  (now() AT TIME ZONE 'Asia/Shanghai')\n)::date AND stat_date < date_trunc(\n  CASE WHEN ${period:singlequote} = 'month' THEN 'month' ELSE 'week' END,\n  (now() AT TIME ZONE 'Asia/Shanghai')\n)::date\n  + CASE WHEN ${period:singlequote} = 'month' THEN interval '1 month' ELSE interval '7 days' END",
+          "format": "table",
+          "editorMode": "code",
+          "rawQuery": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 0.15
+              }
+            ]
+          },
+          "decimals": 1,
+          "min": 0,
+          "max": 1
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "area",
+        "textMode": "auto",
+        "justifyMode": "auto"
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "${postgres}"
+      },
+      "id": 5,
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 8,
+        "y": 5
+      }
+    },
+    {
+      "type": "stat",
+      "title": "延期率（当前）",
+      "description": "B3 当前截止日口径。due_ontime_cnt_cur / due_valid_cnt_cur 在 metric_daily_user 上，部门表没有这两列。目标 ≤ 15%。",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "${postgres}"
+          },
+          "rawSql": "SELECT COALESCE(1 - SUM(due_ontime_cnt_cur)::float / NULLIF(SUM(due_valid_cnt_cur), 0), 0) AS delay_rate_current\nFROM obs.metric_daily_user\nWHERE tenant_id::text IN (${tenant:singlequote}) AND dept_id::text IN (${dept:singlequote}) AND stat_date >= date_trunc(\n  CASE WHEN ${period:singlequote} = 'month' THEN 'month' ELSE 'week' END,\n  (now() AT TIME ZONE 'Asia/Shanghai')\n)::date AND stat_date < date_trunc(\n  CASE WHEN ${period:singlequote} = 'month' THEN 'month' ELSE 'week' END,\n  (now() AT TIME ZONE 'Asia/Shanghai')\n)::date\n  + CASE WHEN ${period:singlequote} = 'month' THEN interval '1 month' ELSE interval '7 days' END",
+          "format": "table",
+          "editorMode": "code",
+          "rawQuery": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 0.15
+              }
+            ]
+          },
+          "decimals": 1,
+          "min": 0,
+          "max": 1
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "area",
+        "textMode": "auto",
+        "justifyMode": "auto"
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "${postgres}"
+      },
+      "id": 6,
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 12,
+        "y": 5
+      }
+    },
+    {
+      "type": "stat",
+      "title": "逾期在途数",
+      "description": "B3a。统计服务每 5 分钟刷新的 Gauge tpm_task_overdue_open。部门目标 ≤ 3；多部门选中时这里是求和。",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${prometheus}"
+          },
+          "expr": "sum(tpm_task_overdue_open{tenant=~\"${tenant:regex}\", dept=~\"${dept:regex}\"})",
+          "legendFormat": "",
+          "instant": true,
+          "range": false,
+          "editorMode": "code"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 3
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "area",
+        "textMode": "auto",
+        "justifyMode": "auto"
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${prometheus}"
+      },
+      "id": 7,
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 16,
+        "y": 5
+      }
+    },
+    {
+      "type": "stat",
+      "title": "日报提交率",
+      "description": "B6。report_submitted / report_required。目标 ≥ 95%。",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "${postgres}"
+          },
+          "rawSql": "SELECT COALESCE(SUM(report_submitted)::float / NULLIF(SUM(report_required), 0), 0) AS report_submit_rate\nFROM obs.metric_daily_dept\nWHERE tenant_id::text IN (${tenant:singlequote}) AND dept_id::text IN (${dept:singlequote}) AND stat_date >= date_trunc(\n  CASE WHEN ${period:singlequote} = 'month' THEN 'month' ELSE 'week' END,\n  (now() AT TIME ZONE 'Asia/Shanghai')\n)::date AND stat_date < date_trunc(\n  CASE WHEN ${period:singlequote} = 'month' THEN 'month' ELSE 'week' END,\n  (now() AT TIME ZONE 'Asia/Shanghai')\n)::date\n  + CASE WHEN ${period:singlequote} = 'month' THEN interval '1 month' ELSE interval '7 days' END",
+          "format": "table",
+          "editorMode": "code",
+          "rawQuery": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 0.95
+              }
+            ]
+          },
+          "decimals": 1,
+          "min": 0,
+          "max": 1
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "area",
+        "textMode": "auto",
+        "justifyMode": "auto"
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "${postgres}"
+      },
+      "id": 8,
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 20,
+        "y": 5
+      }
+    },
+    {
+      "id": 9,
+      "type": "row",
+      "title": "趋势",
+      "collapsed": false,
+      "panels": [],
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 9
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "近 12 周完成率 / 延期率",
+      "description": "固定近 12 周，方便对照 §7 上线前后。黄线来自变量「AI 上线日」，文档没有规定具体日期，留空则不画。",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "${postgres}"
+          },
+          "rawSql": "SELECT date_trunc('week', stat_date)::timestamp AS time,\n       SUM(due_done_cnt)::float / NULLIF(SUM(due_valid_cnt), 0) AS completion_rate,\n       1 - SUM(due_ontime_cnt)::float / NULLIF(SUM(due_valid_cnt), 0) AS delay_rate_baseline\nFROM obs.metric_daily_dept\nWHERE tenant_id::text IN (${tenant:singlequote}) AND dept_id::text IN (${dept:singlequote})\n  AND stat_date >= ((now() AT TIME ZONE 'Asia/Shanghai')::date - interval '12 weeks')\nGROUP BY 1\nORDER BY 1",
+          "format": "time_series",
+          "editorMode": "code",
+          "rawQuery": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "decimals": 1
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "${postgres}"
+      },
+      "id": 10,
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 10
+      }
+    },
+    {
+      "id": 11,
+      "type": "row",
+      "title": "周转时长",
+      "collapsed": false,
+      "panels": [],
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 18
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Lead / Cycle Time 中位数与 P85",
+      "description": "B4 / B4a。LeadTime = completed_at − created_at，CycleTime = completed_at − first_in_progress_at。单位是自然小时，不是工作日。",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "${postgres}"
+          },
+          "rawSql": "SELECT date_trunc('week', completed_at AT TIME ZONE 'Asia/Shanghai')::timestamp AS time,\n       percentile_cont(0.5) WITHIN GROUP (ORDER BY EXTRACT(EPOCH FROM (completed_at - created_at)) / 3600.0) AS lead_p50_hours,\n       percentile_cont(0.85) WITHIN GROUP (ORDER BY EXTRACT(EPOCH FROM (completed_at - created_at)) / 3600.0) AS lead_p85_hours,\n       percentile_cont(0.5) WITHIN GROUP (ORDER BY EXTRACT(EPOCH FROM (completed_at - first_in_progress_at)) / 3600.0) AS cycle_p50_hours,\n       percentile_cont(0.85) WITHIN GROUP (ORDER BY EXTRACT(EPOCH FROM (completed_at - first_in_progress_at)) / 3600.0) AS cycle_p85_hours\nFROM biz.task\nWHERE tenant_id::text IN (${tenant:singlequote}) AND dept_id::text IN (${dept:singlequote})\n  AND deleted = false AND is_backfill = false\n  AND completed_at IS NOT NULL AND first_in_progress_at IS NOT NULL\n  AND $__timeFilter(completed_at)\nGROUP BY 1\nORDER BY 1",
+          "format": "time_series",
+          "editorMode": "code",
+          "rawQuery": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "h",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "decimals": 1
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "${postgres}"
+      },
+      "id": 12,
+      "gridPos": {
+        "h": 8,
+        "w": 14,
+        "x": 0,
+        "y": 19
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "各状态停留时长",
+      "description": "B4b。dwell_hours 的键与 §2.7 示例一致：TODO、IN_PROGRESS、IN_REVIEW。堆叠的是每日累计小时。",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "${postgres}"
+          },
+          "rawSql": "SELECT stat_date::timestamp AS time,\n       COALESCE(SUM((dwell_hours->>'TODO')::numeric), 0) AS \"TODO\",\n       COALESCE(SUM((dwell_hours->>'IN_PROGRESS')::numeric), 0) AS \"IN_PROGRESS\",\n       COALESCE(SUM((dwell_hours->>'IN_REVIEW')::numeric), 0) AS \"IN_REVIEW\"\nFROM obs.metric_daily_dept\nWHERE tenant_id::text IN (${tenant:singlequote}) AND dept_id::text IN (${dept:singlequote}) AND stat_date >= $__timeFrom()::date AND stat_date < $__timeTo()::date\nGROUP BY 1\nORDER BY 1",
+          "format": "time_series",
+          "editorMode": "code",
+          "rawQuery": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "h",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "custom": {
+            "stacking": {
+              "mode": "normal"
+            },
+            "fillOpacity": 45
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "${postgres}"
+      },
+      "id": 13,
+      "gridPos": {
+        "h": 8,
+        "w": 10,
+        "x": 14,
+        "y": 19
+      }
+    },
+    {
+      "id": 14,
+      "type": "row",
+      "title": "流量",
+      "collapsed": false,
+      "panels": [],
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 27
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "吞吐量",
+      "description": "B8。周期内完成的有效任务数，取日汇总 done_cnt，按周相加。不设绝对值目标。",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "${postgres}"
+          },
+          "rawSql": "SELECT date_trunc('week', stat_date)::timestamp AS time,\n       SUM(done_cnt) AS done_cnt\nFROM obs.metric_daily_dept\nWHERE tenant_id::text IN (${tenant:singlequote}) AND dept_id::text IN (${dept:singlequote}) AND stat_date >= $__timeFrom()::date AND stat_date < $__timeTo()::date\nGROUP BY 1 ORDER BY 1",
+          "format": "time_series",
+          "editorMode": "code",
+          "rawQuery": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "${postgres}"
+      },
+      "id": 15,
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 28
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "WIP",
+      "description": "B9。当前进行中任务数，Gauge tpm_task_wip。人均 ≤ 3 是目标；这里是任务数，不是人均。",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${prometheus}"
+          },
+          "expr": "sum by (dept) (tpm_task_wip{tenant=~\"${tenant:regex}\", dept=~\"${dept:regex}\"})",
+          "legendFormat": "{{dept}}",
+          "instant": false,
+          "range": true,
+          "editorMode": "code"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${prometheus}"
+      },
+      "id": 16,
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 28
+      }
+    },
+    {
+      "type": "barchart",
+      "title": "当前各状态任务数",
+      "description": "累积流图需要按状态的每日存量。日汇总只有 wip_eod，没有各状态每日快照，所以这里只给当前截面（TODO / IN_PROGRESS / IN_REVIEW / DONE / CLOSED）。",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "${postgres}"
+          },
+          "rawSql": "SELECT status, COUNT(*) AS tasks\nFROM biz.task\nWHERE tenant_id::text IN (${tenant:singlequote}) AND dept_id::text IN (${dept:singlequote})\n  AND deleted = false AND is_leaf = true\nGROUP BY status\nORDER BY tasks DESC",
+          "format": "table",
+          "editorMode": "code",
+          "rawQuery": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "orientation": "horizontal",
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "xTickLabelRotation": 0,
+        "showValue": "auto"
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "${postgres}"
+      },
+      "id": 17,
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 28
+      }
+    },
+    {
+      "id": 18,
+      "type": "row",
+      "title": "质量",
+      "collapsed": false,
+      "panels": [],
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 36
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "验收驳回率",
+      "description": "B7。review_reject_cnt / review_enter_cnt。目标 ≤ 15%。",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "${postgres}"
+          },
+          "rawSql": "SELECT date_trunc('week', stat_date)::timestamp AS time,\n       SUM(review_reject_cnt)::float / NULLIF(SUM(review_enter_cnt), 0) AS reject_rate\nFROM obs.metric_daily_dept\nWHERE tenant_id::text IN (${tenant:singlequote}) AND dept_id::text IN (${dept:singlequote}) AND stat_date >= $__timeFrom()::date AND stat_date < $__timeTo()::date\nGROUP BY 1 ORDER BY 1",
+          "format": "time_series",
+          "editorMode": "code",
+          "rawQuery": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 0.15
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "${postgres}"
+      },
+      "id": 19,
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 37
+      }
+    },
+    {
+      "type": "stat",
+      "title": "返工率",
+      "description": "B7a。已完成任务里至少被驳回一次（IN_REVIEW → IN_PROGRESS）的比例。目标 ≤ 20%。",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "${postgres}"
+          },
+          "rawSql": "SELECT COALESCE(COUNT(*) FILTER (\n         WHERE EXISTS (\n           SELECT 1 FROM biz.task_status_history h\n           WHERE h.tenant_id = t.tenant_id AND h.task_id = t.id\n             AND h.from_status = 'IN_REVIEW' AND h.to_status = 'IN_PROGRESS'\n         ))::float / NULLIF(COUNT(*), 0), 0) AS rework_rate\nFROM biz.task t\nWHERE t.tenant_id::text IN (${tenant:singlequote}) AND t.dept_id::text IN (${dept:singlequote})\n  AND t.deleted = false AND t.completed_at IS NOT NULL\n  AND $__timeFilter(t.completed_at)",
+          "format": "table",
+          "editorMode": "code",
+          "rawQuery": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 0.2
+              }
+            ]
+          },
+          "decimals": 1,
+          "min": 0,
+          "max": 1
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "area",
+        "textMode": "auto",
+        "justifyMode": "auto"
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "${postgres}"
+      },
+      "id": 20,
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 37
+      }
+    },
+    {
+      "type": "stat",
+      "title": "截止日变更率",
+      "description": "B10。周期内到期有效任务中，发生过截止日后移（new_due_date > old_due_date）的比例。提前变更不计入。目标 ≤ 20%。",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "${postgres}"
+          },
+          "rawSql": "WITH due AS (\n  SELECT t.tenant_id, t.id\n  FROM biz.task t\n  WHERE t.tenant_id::text IN (${tenant:singlequote}) AND t.dept_id::text IN (${dept:singlequote})\n    AND t.deleted = false AND t.is_backfill = false AND t.is_leaf = true\n    AND t.baseline_due_date IS NOT NULL\n    AND t.baseline_due_date >= $__timeFrom()::date\n    AND t.baseline_due_date < $__timeTo()::date\n)\nSELECT COALESCE(COUNT(DISTINCT c.task_id)::float / NULLIF((SELECT COUNT(*) FROM due), 0), 0) AS deadline_change_rate\nFROM biz.task_deadline_change c\nJOIN due d ON d.tenant_id = c.tenant_id AND d.id = c.task_id\nWHERE c.new_due_date > c.old_due_date",
+          "format": "table",
+          "editorMode": "code",
+          "rawQuery": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 0.2
+              }
+            ]
+          },
+          "decimals": 1,
+          "min": 0,
+          "max": 1
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "area",
+        "textMode": "auto",
+        "justifyMode": "auto"
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "${postgres}"
+      },
+      "id": 21,
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 37
+      }
+    },
+    {
+      "id": 22,
+      "type": "row",
+      "title": "负载",
+      "collapsed": false,
+      "panels": [],
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 45
+      }
+    },
+    {
+      "type": "table",
+      "title": "部门饱和度分位数",
+      "description": "B5。部门饱和度取成员 logged_hours / available_hours 的中位数。Grafana 核心面板没有箱线图，这里用 P25/P50/P75 代替。目标区间 80%–110%。",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "${postgres}"
+          },
+          "rawSql": "SELECT dept_id,\n       percentile_cont(0.25) WITHIN GROUP (ORDER BY logged_hours / NULLIF(available_hours, 0)) AS p25,\n       percentile_cont(0.5) WITHIN GROUP (ORDER BY logged_hours / NULLIF(available_hours, 0)) AS p50,\n       percentile_cont(0.75) WITHIN GROUP (ORDER BY logged_hours / NULLIF(available_hours, 0)) AS p75\nFROM obs.metric_daily_user\nWHERE tenant_id::text IN (${tenant:singlequote}) AND dept_id::text IN (${dept:singlequote}) AND stat_date >= $__timeFrom()::date AND stat_date < $__timeTo()::date\nGROUP BY dept_id\nORDER BY dept_id",
+          "format": "table",
+          "editorMode": "code",
+          "rawQuery": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        }
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "${postgres}"
+      },
+      "id": 23,
+      "gridPos": {
+        "h": 8,
+        "w": 14,
+        "x": 0,
+        "y": 46
+      }
+    },
+    {
+      "type": "stat",
+      "title": "过载人数",
+      "description": "饱和度 > 110% 的人数。连续 2 周才触发风险预警（§1.2 B5），这里只数当前时间范围。不下钻到姓名；个人行受 RLS 约束。",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "${postgres}"
+          },
+          "rawSql": "SELECT COUNT(*) AS overloaded_users\nFROM (\n  SELECT user_id\n  FROM obs.metric_daily_user\n  WHERE tenant_id::text IN (${tenant:singlequote}) AND dept_id::text IN (${dept:singlequote}) AND stat_date >= $__timeFrom()::date AND stat_date < $__timeTo()::date\n  GROUP BY user_id\n  HAVING SUM(logged_hours) / NULLIF(SUM(available_hours), 0) > 1.10\n) s",
+          "format": "table",
+          "editorMode": "code",
+          "rawQuery": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "area",
+        "textMode": "auto",
+        "justifyMode": "auto"
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "${postgres}"
+      },
+      "id": 24,
+      "gridPos": {
+        "h": 8,
+        "w": 10,
+        "x": 14,
+        "y": 46
+      }
+    },
+    {
+      "id": 25,
+      "type": "row",
+      "title": "日报",
+      "collapsed": false,
+      "panels": [],
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 54
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "提交率 / 及时率 / 点评率",
+      "description": "B6 / B6a / B6b。及时率用 metric_daily_user.report_ontime；点评率用部门表 report_reviewed / report_submitted。目标：提交 ≥ 95%，及时 ≥ 85%，点评 ≥ 60%。",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "${postgres}"
+          },
+          "rawSql": "SELECT date_trunc('week', stat_date)::timestamp AS time,\n       SUM(report_submitted)::float / NULLIF(SUM(report_required), 0) AS submit_rate,\n       SUM(report_reviewed)::float / NULLIF(SUM(report_submitted), 0) AS review_rate\nFROM obs.metric_daily_dept\nWHERE tenant_id::text IN (${tenant:singlequote}) AND dept_id::text IN (${dept:singlequote}) AND stat_date >= $__timeFrom()::date AND stat_date < $__timeTo()::date\nGROUP BY 1 ORDER BY 1",
+          "format": "time_series",
+          "editorMode": "code",
+          "rawQuery": true
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "${postgres}"
+          },
+          "rawSql": "SELECT date_trunc('week', stat_date)::timestamp AS time,\n       SUM(report_ontime)::float / NULLIF(SUM(report_required), 0) AS ontime_rate\nFROM obs.metric_daily_user\nWHERE tenant_id::text IN (${tenant:singlequote}) AND dept_id::text IN (${dept:singlequote}) AND stat_date >= $__timeFrom()::date AND stat_date < $__timeTo()::date\nGROUP BY 1 ORDER BY 1",
+          "format": "time_series",
+          "editorMode": "code",
+          "rawQuery": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "${postgres}"
+      },
+      "id": 26,
+      "gridPos": {
+        "h": 8,
+        "w": 14,
+        "x": 0,
+        "y": 55
+      }
+    },
+    {
+      "type": "stat",
+      "title": "AI 草稿提交占比",
+      "description": "已提交日报中 source = AI_DRAFT 的比例。source 取值 MANUAL / AI_DRAFT（§2.2）。",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "${postgres}"
+          },
+          "rawSql": "SELECT COALESCE(COUNT(*) FILTER (WHERE source = 'AI_DRAFT')::float / NULLIF(COUNT(*), 0), 0) AS ai_draft_share\nFROM biz.daily_report\nWHERE tenant_id::text IN (${tenant:singlequote}) AND dept_id::text IN (${dept:singlequote})\n  AND status = 'SUBMITTED'\n  AND $__timeFilter(submitted_at)",
+          "format": "table",
+          "editorMode": "code",
+          "rawQuery": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "decimals": 1,
+          "min": 0,
+          "max": 1
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "area",
+        "textMode": "auto",
+        "justifyMode": "auto"
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "${postgres}"
+      },
+      "id": 27,
+      "gridPos": {
+        "h": 8,
+        "w": 10,
+        "x": 14,
+        "y": 55
+      }
+    },
+    {
+      "id": 28,
+      "type": "row",
+      "title": "数据质量",
+      "collapsed": false,
+      "panels": [],
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 63
+      }
+    },
+    {
+      "type": "stat",
+      "title": "无截止日任务占比",
+      "description": "无截止日任务不进完成率。超过 10% 标黄（§1.2 B1）。",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "${postgres}"
+          },
+          "rawSql": "SELECT COALESCE(COUNT(*) FILTER (WHERE due_date IS NULL)::float / NULLIF(COUNT(*), 0), 0) AS no_due_ratio\nFROM biz.task\nWHERE tenant_id::text IN (${tenant:singlequote}) AND dept_id::text IN (${dept:singlequote})\n  AND deleted = false AND is_leaf = true\n  AND NOT (status = 'CLOSED' AND close_reason IN ('CANCELLED','DUPLICATE','INVALID','MERGED'))",
+          "format": "table",
+          "editorMode": "code",
+          "rawQuery": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 0.1
+              },
+              {
+                "color": "red",
+                "value": 0.2
+              }
+            ]
+          },
+          "decimals": 1,
+          "min": 0,
+          "max": 1
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "area",
+        "textMode": "auto",
+        "justifyMode": "auto"
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "${postgres}"
+      },
+      "id": 29,
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 64
+      }
+    },
+    {
+      "type": "stat",
+      "title": "补录任务数",
+      "description": "is_backfill = true 的任务数。补录不进按时完成率（§1.2 B2）。",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "${postgres}"
+          },
+          "rawSql": "SELECT COUNT(*) AS backfill_tasks\nFROM biz.task\nWHERE tenant_id::text IN (${tenant:singlequote}) AND dept_id::text IN (${dept:singlequote})\n  AND deleted = false AND is_backfill = true\n  AND $__timeFilter(created_at)",
+          "format": "table",
+          "editorMode": "code",
+          "rawQuery": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "area",
+        "textMode": "auto",
+        "justifyMode": "auto"
+      },
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "${postgres}"
+      },
+      "id": 30,
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 64
+      }
+    },
+    {
+      "type": "stat",
+      "title": "对账差异",
+      "description": "obs_reconcile_diff_ratio，事件增量与全量对账差异。告警 MetricsReconcileDiff 的阈值是 0.005。该指标没有 tenant 标签。",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${prometheus}"
+          },
+          "expr": "max(obs_reconcile_diff_ratio)",
+          "legendFormat": "",
+          "instant": true,
+          "range": false,
+          "editorMode": "code"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 0.005
+              }
+            ]
+          },
+          "decimals": 3
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "area",
+        "textMode": "auto",
+        "justifyMode": "auto"
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${prometheus}"
+      },
+      "id": 31,
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 64
+      }
+    }
+  ]
+}

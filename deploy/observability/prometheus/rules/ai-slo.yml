@@ -1,0 +1,108 @@
+# 从 docs/observability/效能度量与可观测性设计.md §5.3 原样抽出。
+# 规则名、表达式、labels、annotations 与文档一致，没有新增告警。
+# promtool 只做过语法检查，还没有加载到真实 Prometheus。
+groups:
+- name: ai-slo
+  rules:
+  # 坏事件比例（记录规则）：SLI 来自 ai_slo_requests_total（PRD v1.8：15 秒内真实或降级结果为好事件，含 DeepSeek 故障时段）
+  - record: ai:request_error_ratio:rate5m
+    expr: |
+      sum(rate(ai_slo_requests_total{good="false"}[5m]))
+      / clamp_min(sum(rate(ai_slo_requests_total[5m])), 1e-9)
+  - record: ai:request_error_ratio:rate1h
+    expr: |
+      sum(rate(ai_slo_requests_total{good="false"}[1h]))
+      / clamp_min(sum(rate(ai_slo_requests_total[1h])), 1e-9)
+  - record: ai:request_error_ratio:rate6h
+    expr: |
+      sum(rate(ai_slo_requests_total{good="false"}[6h]))
+      / clamp_min(sum(rate(ai_slo_requests_total[6h])), 1e-9)
+
+  # 可用性 99%（PRD §6.1）→ 错误预算 1%；多窗口燃烧速率告警
+  - alert: AIAvailabilityFastBurn
+    expr: ai:request_error_ratio:rate1h > (14.4 * 0.01) and ai:request_error_ratio:rate5m > (14.4 * 0.01)
+    for: 2m
+    labels: {severity: critical, team: ai}
+    annotations:
+      summary: "AI 接口错误预算快速燃烧（1h 错误率 {{ $value | humanizePercentage }}）"
+      runbook: "Grafana AI 运行看板 → 错误分布；按 error_code 定位 LLM/工具/检索"
+  - alert: AIAvailabilitySlowBurn
+    expr: ai:request_error_ratio:rate6h > (6 * 0.01)
+    for: 15m
+    labels: {severity: warning, team: ai}
+
+  - alert: AITTFTHigh
+    expr: |
+      histogram_quantile(0.95, sum by (le, feature) (
+        rate(ai_ttft_seconds_bucket{feature=~"DECOMPOSE|DAILY_REPORT"}[10m]))) > 3
+    for: 10m
+    labels: {severity: warning, team: ai}
+    annotations:
+      summary: "{{ $labels.feature }} 首字延迟 P95 超过 3s"
+
+  - alert: AIE2ELatencyHigh
+    expr: |
+      histogram_quantile(0.95, sum by (le, feature) (rate(ai_request_duration_seconds_bucket{feature="DECOMPOSE"}[10m]))) > 20
+    for: 10m
+    labels: {severity: warning, team: ai}
+    annotations:
+      summary: "拆解完整结果 P95 超过 20s（产品确认上限，流式、首字 P95 ≤ 3s）"
+  - alert: ReportGenerationSlow
+    expr: |
+      histogram_quantile(0.95, sum by (le) (rate(ai_request_duration_seconds_bucket{feature="EFFICIENCY_REPORT"}[30m]))) > 60
+    for: 30m
+    labels: {severity: warning, team: ai}
+    annotations:
+      summary: "周/月报告单部门生成 P95 超过 60s（PRD §6.1）"
+
+  # 超时：总时长超时与空闲超时分开告警（PRD §5.3 硬超时：拆解流式 30s/空闲 5s，日报与查数 15s，定时报告 120s）
+  - record: ai:timeout_ratio:rate10m
+    expr: |
+      sum by (feature, kind) (rate(ai_timeouts_total[10m]))
+      / on (feature) group_left sum by (feature) (rate(ai_requests_total[10m]))
+  - alert: AIStreamTotalTimeoutHigh
+    expr: ai:timeout_ratio:rate10m{kind="total"} > 0.005
+    for: 10m
+    labels: {severity: warning, team: ai}
+    annotations:
+      summary: "{{ $labels.feature }} 流式总时长超时率 {{ $value | humanizePercentage }}，模型生成慢或输出过长"
+  - alert: AIStreamIdleTimeoutHigh
+    expr: ai:timeout_ratio:rate10m{kind="idle"} > 0.005
+    for: 10m
+    labels: {severity: warning, team: ai}
+    annotations:
+      summary: "{{ $labels.feature }} 流式空闲超时（>5s 无输出）率 {{ $value | humanizePercentage }}，排查网关/DeepSeek 流中断"
+  - alert: AIRequestTimeoutHigh
+    expr: ai:timeout_ratio:rate10m{kind="request"} > 0.005
+    for: 10m
+    labels: {severity: warning, team: ai}
+    annotations:
+      summary: "{{ $labels.feature }} 非流式/定时报告硬超时率 {{ $value | humanizePercentage }}"
+  - alert: AIToolErrorRateHigh
+    expr: |
+      sum by (tool) (rate(ai_tool_calls_total{status="ERROR",error_code!="TOOL_AUTHZ_DENIED"}[10m]))
+      / sum by (tool) (rate(ai_tool_calls_total[10m])) > 0.02
+    for: 10m
+    labels: {severity: warning, team: ai}
+
+  - alert: AIAuthzDeniedSpike
+    expr: sum(increase(ai_tool_calls_total{error_code="TOOL_AUTHZ_DENIED"}[15m])) > 20
+    labels: {severity: warning, team: security}
+    annotations:
+      summary: "15 分钟内越权尝试 > 20 次，排查 Prompt 注入或工具描述问题"
+
+  - alert: AISensitiveWriteWithoutConfirm
+    expr: increase(ai_guardrail_events_total{check="sensitive_confirm",result="violated"}[5m]) > 0
+    labels: {severity: critical, team: security}
+    annotations:
+      summary: "检测到未经确认的敏感写操作，立即排查并考虑关闭对应功能开关"
+
+  - alert: AINumberMismatchBlocked
+    expr: |
+      sum(rate(ai_guardrail_events_total{check="number_consistency",result="blocked"}[1h]))
+      / sum(rate(ai_requests_total{feature=~"EFFICIENCY_REPORT|RISK_ALERT|NLQ"}[1h])) > 0.05
+    for: 30m
+    labels: {severity: warning, team: ai}
+    annotations:
+      summary: "数字一致性拦截率 > 5%，模型可能在编造数字，检查 Prompt 版本"
+

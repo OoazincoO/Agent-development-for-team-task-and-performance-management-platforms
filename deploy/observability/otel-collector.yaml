@@ -1,0 +1,388 @@
+# 本地 / 演示用 OpenTelemetry Collector 配置（otelcol-contrib，不是 Kubernetes）。
+# 依据 docs/observability/效能度量与可观测性设计.md §3.1、§3.5、§3.6、§3.7、§4.1。
+# 尚未对着真实 Tempo / Prometheus / Loki 跑过。不含任何密钥。
+#
+# 期望的 Compose 服务名（本目录不启动这些进程）：
+#   tempo:4317          OTLP gRPC
+#   loki:3100           Loki OTLP（/otlp）
+#   本 collector:8889   Prometheus 抓 spanmetrics 与转交的应用指标
+# 应用把 OTLP 打到 collector:4317（gRPC）或 :4318（HTTP）。
+# SDK 侧请用 parentbased_always_on，把尾部采样留给本配置；否则 §3.7 的比例不成立。
+
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 0.0.0.0:4317
+      http:
+        endpoint: 0.0.0.0:4318
+  # §3.6：JSON 日志。目录不存在时 receiver 会等待挂载，不读取凭证。
+  filelog/app:
+    include:
+      - /var/log/tpm/*.log
+    start_at: end
+    operators:
+      - type: json_parser
+        parse_from: body
+        on_error: send
+        timestamp:
+          parse_from: attributes.ts
+          layout: '%Y-%m-%dT%H:%M:%S.%L%z'
+        severity:
+          parse_from: attributes.level
+
+processors:
+  # 每条管道单独一份。Collector 不允许同一个 processor 挂进多条管道。
+  memory_limiter/spanmetrics: &memory_limiter
+    check_interval: 1s
+    limit_mib: 256
+    spike_limit_mib: 64
+  memory_limiter/traces: *memory_limiter
+  memory_limiter/metrics: *memory_limiter
+  memory_limiter/logs: *memory_limiter
+
+  # §3.1：attributes processor。删掉不应落盘的密钥、Prompt / 输出全文、Authorization。
+  # 不删 tpm.user_id：§3.5 要求用户 ID 留在 trace 里，只是不能变成 Prometheus 标签。
+  attributes/redact_secrets/spanmetrics: &redact_secrets
+    actions:
+      - key: authorization
+        action: delete
+      - key: http.request.header.authorization
+        action: delete
+      - key: http.request.header.proxy-authorization
+        action: delete
+      - key: url.full
+        action: delete
+      - key: url.query
+        action: delete
+      - key: http.url
+        action: delete
+      - pattern: (?i)^(gen_ai\.(prompt|completion|input\.messages|output\.messages|system_instructions)|llm\.(prompt|completion|input|output))$
+        action: delete
+      - pattern: (?i).*(authorization|api[-_]?key|access[-_]?token|refresh[-_]?token|password|secret).*
+        action: delete
+  attributes/redact_secrets/traces: *redact_secrets
+
+  # 只放在 spanmetrics 管道：§3.5、§4.1 禁止 user_id、task_id、trace_id、姓名进入 Prometheus 标签。
+  attributes/drop_forbidden_labels:
+    actions:
+      - key: tpm.user_id
+        action: delete
+      - key: user_id
+        action: delete
+      - key: user.id
+        action: delete
+      - key: enduser.id
+        action: delete
+      - key: user.name
+        action: delete
+      - key: user_name
+        action: delete
+      - key: tpm.task_id
+        action: delete
+      - key: task_id
+        action: delete
+      - key: trace_id
+        action: delete
+      - key: tpm.draft.id
+        action: delete
+      - key: db.statement
+        action: delete
+
+  # §3.1：transform processor。指标管道再扫一遍 datapoint / resource，防止 OTLP 指标自带禁用标签。
+  transform/spanmetrics: &drop_forbidden_labels
+    error_mode: ignore
+    trace_statements:
+      - context: span
+        statements:
+          - delete_key(attributes, "tpm.user_id")
+          - delete_key(attributes, "user_id")
+          - delete_key(attributes, "user.id")
+          - delete_key(attributes, "enduser.id")
+          - delete_key(attributes, "user.name")
+          - delete_key(attributes, "user_name")
+          - delete_key(attributes, "tpm.task_id")
+          - delete_key(attributes, "task_id")
+          - delete_key(attributes, "trace_id")
+          - delete_key(attributes, "tpm.draft.id")
+      - context: resource
+        statements:
+          - delete_key(attributes, "tpm.user_id")
+          - delete_key(attributes, "user_id")
+          - delete_key(attributes, "user.id")
+          - delete_key(attributes, "enduser.id")
+          - delete_key(attributes, "user.name")
+          - delete_key(attributes, "task_id")
+          - delete_key(attributes, "trace_id")
+    metric_statements:
+      - context: datapoint
+        statements:
+          - delete_key(attributes, "tpm.user_id")
+          - delete_key(attributes, "user_id")
+          - delete_key(attributes, "user.id")
+          - delete_key(attributes, "enduser.id")
+          - delete_key(attributes, "user.name")
+          - delete_key(attributes, "user_name")
+          - delete_key(attributes, "tpm.task_id")
+          - delete_key(attributes, "task_id")
+          - delete_key(attributes, "trace_id")
+          - delete_key(attributes, "tpm.draft.id")
+      - context: resource
+        statements:
+          - delete_key(attributes, "tpm.user_id")
+          - delete_key(attributes, "user_id")
+          - delete_key(attributes, "user.id")
+          - delete_key(attributes, "enduser.id")
+          - delete_key(attributes, "user.name")
+          - delete_key(attributes, "task_id")
+          - delete_key(attributes, "trace_id")
+    log_statements:
+      - context: log
+        statements:
+          # 正文里的 user_id / trace_id 保留（§3.6 示例）。只去掉密钥，并避免它们变成 Loki 索引标签。
+          - delete_key(attributes, "authorization")
+          - delete_key(attributes, "http.request.header.authorization")
+          - replace_pattern(body, "(?i)bearer\\s+[A-Za-z0-9._\\-]+", "Bearer [REDACTED]") where IsString(body)
+      - context: resource
+        statements:
+          - delete_key(attributes, "tpm.user_id")
+          - delete_key(attributes, "user_id")
+          - delete_key(attributes, "user.id")
+          - delete_key(attributes, "enduser.id")
+          - delete_key(attributes, "user.name")
+          - delete_key(attributes, "task_id")
+          - delete_key(attributes, "trace_id")
+  transform/metrics: *drop_forbidden_labels
+  transform/logs: *drop_forbidden_labels
+
+  # §3.7 尾部采样。决策是“或”：任一策略命中即保留。
+  # 错误 100%；耗时超过 §5.1 的 P95 100%；AI 功能 30%；普通业务 5%；release_channel=canary/shadow 100%。
+  # decision_wait 覆盖定时报告硬超时 120s（§5.1），避免尾部错误在决策之后才到达。
+  # 慢 trace 的阈值按功能拆开，数字都来自 §5.1，避免用业务 300ms 把正常的 AI 耗时全部当成慢 trace。
+  # RISK_ALERT / EMBEDDING / EVAL 在 §5.1 没有单独的完整结果 P95，不另造阈值。
+  tail_sampling:
+    decision_wait: 130s
+    num_traces: 20000
+    expected_new_traces_per_sec: 50
+    policies:
+      - name: errors-100
+        type: status_code
+        status_code:
+          status_codes: [ERROR]
+
+      - name: canary-shadow-release-channel-100
+        type: string_attribute
+        string_attribute:
+          key: release_channel
+          values: [canary, shadow]
+      - name: canary-shadow-tpm-release-channel-100
+        type: string_attribute
+        string_attribute:
+          key: tpm.release_channel
+          values: [canary, shadow]
+
+      - name: slow-business-100
+        type: and
+        and:
+          and_sub_policy:
+            - name: not-ai-feature
+              type: string_attribute
+              string_attribute:
+                key: tpm.feature
+                values:
+                  - DECOMPOSE
+                  - DAILY_REPORT
+                  - RISK_ALERT
+                  - EFFICIENCY_REPORT
+                  - NLQ
+                  - EMBEDDING
+                  - EVAL
+                invert_match: true
+            - name: over-business-p95
+              type: latency
+              latency:
+                # §5.1 常规读写 P95 ≤ 300ms。看板首屏目标是 2s，这里用更严的 300ms，慢请求全部保留。
+                threshold_ms: 300
+      - name: slow-decompose-100
+        type: and
+        and:
+          and_sub_policy:
+            - name: feature-decompose
+              type: string_attribute
+              string_attribute:
+                key: tpm.feature
+                values: [DECOMPOSE]
+            - name: over-decompose-p95
+              type: latency
+              latency:
+                threshold_ms: 20000
+      - name: slow-daily-report-100
+        type: and
+        and:
+          and_sub_policy:
+            - name: feature-daily-report
+              type: string_attribute
+              string_attribute:
+                key: tpm.feature
+                values: [DAILY_REPORT]
+            - name: over-daily-report-p95
+              type: latency
+              latency:
+                threshold_ms: 10000
+      - name: slow-nlq-100
+        type: and
+        and:
+          and_sub_policy:
+            - name: feature-nlq
+              type: string_attribute
+              string_attribute:
+                key: tpm.feature
+                values: [NLQ]
+            - name: over-nlq-p95
+              type: latency
+              latency:
+                threshold_ms: 5000
+      - name: slow-efficiency-report-100
+        type: and
+        and:
+          and_sub_policy:
+            - name: feature-efficiency-report
+              type: string_attribute
+              string_attribute:
+                key: tpm.feature
+                values: [EFFICIENCY_REPORT]
+            - name: over-report-p95
+              type: latency
+              latency:
+                threshold_ms: 60000
+
+      - name: ai-feature-30
+        type: and
+        and:
+          and_sub_policy:
+            - name: is-ai-feature
+              type: string_attribute
+              string_attribute:
+                key: tpm.feature
+                values:
+                  - DECOMPOSE
+                  - DAILY_REPORT
+                  - RISK_ALERT
+                  - EFFICIENCY_REPORT
+                  - NLQ
+                  - EMBEDDING
+                  - EVAL
+            - name: thirty-percent
+              type: probabilistic
+              probabilistic:
+                sampling_percentage: 30
+
+      - name: normal-business-5
+        type: and
+        and:
+          and_sub_policy:
+            - name: not-ai-feature
+              type: string_attribute
+              string_attribute:
+                key: tpm.feature
+                values:
+                  - DECOMPOSE
+                  - DAILY_REPORT
+                  - RISK_ALERT
+                  - EFFICIENCY_REPORT
+                  - NLQ
+                  - EMBEDDING
+                  - EVAL
+                invert_match: true
+            - name: not-canary-release-channel
+              type: string_attribute
+              string_attribute:
+                key: release_channel
+                values: [canary, shadow]
+                invert_match: true
+            - name: not-canary-tpm-release-channel
+              type: string_attribute
+              string_attribute:
+                key: tpm.release_channel
+                values: [canary, shadow]
+                invert_match: true
+            - name: five-percent
+              type: probabilistic
+              probabilistic:
+                sampling_percentage: 5
+
+  batch/traces: &batch
+    timeout: 5s
+    send_batch_size: 1024
+  batch/metrics: *batch
+  batch/logs: *batch
+
+connectors:
+  # §3.7：spanmetrics 在尾部采样之前计算。维度只用低基数属性，不包含 user_id / task_id / trace_id。
+  # 组件名按设计文档写 spanmetrics；新版 contrib 的规范名是 span_metrics，旧名仍可加载。
+  spanmetrics:
+    namespace: traces.spanmetrics
+    aggregation_temporality: AGGREGATION_TEMPORALITY_CUMULATIVE
+    metrics_flush_interval: 15s
+    exemplars:
+      enabled: false
+    dimensions:
+      - name: tpm.feature
+      - name: tpm.span_type
+      - name: tpm.tenant_id
+      - name: tpm.error_code
+      - name: gen_ai.request.model
+      - name: gen_ai.tool.name
+    histogram:
+      unit: s
+      explicit:
+        buckets: [5ms, 10ms, 25ms, 50ms, 100ms, 200ms, 300ms, 500ms, 1s, 2s, 3s, 5s, 10s, 20s, 30s, 60s, 120s]
+
+exporters:
+  otlp/tempo:
+    endpoint: tempo:4317
+    tls:
+      insecure: true
+    sending_queue:
+      enabled: true
+    retry_on_failure:
+      enabled: true
+  prometheus:
+    endpoint: 0.0.0.0:8889
+    add_metric_suffixes: false
+    resource_to_telemetry_conversion:
+      enabled: false
+    metric_expiration: 5m
+  otlphttp/loki:
+    endpoint: http://loki:3100/otlp
+    tls:
+      insecure: true
+    sending_queue:
+      enabled: true
+    retry_on_failure:
+      enabled: true
+
+extensions:
+  health_check:
+    endpoint: 0.0.0.0:13133
+
+service:
+  extensions: [health_check]
+  pipelines:
+    # 采样之前派生 RED。与下面的 traces 管道共用 otlp receiver，互不影响。
+    traces/spanmetrics:
+      receivers: [otlp]
+      processors: [memory_limiter/spanmetrics, attributes/redact_secrets/spanmetrics, attributes/drop_forbidden_labels, transform/spanmetrics]
+      exporters: [spanmetrics]
+    traces:
+      receivers: [otlp]
+      processors: [memory_limiter/traces, attributes/redact_secrets/traces, tail_sampling, batch/traces]
+      exporters: [otlp/tempo]
+    metrics:
+      receivers: [otlp, spanmetrics]
+      processors: [memory_limiter/metrics, transform/metrics, batch/metrics]
+      exporters: [prometheus]
+    logs:
+      receivers: [otlp, filelog/app]
+      processors: [memory_limiter/logs, transform/logs, batch/logs]
+      exporters: [otlphttp/loki]

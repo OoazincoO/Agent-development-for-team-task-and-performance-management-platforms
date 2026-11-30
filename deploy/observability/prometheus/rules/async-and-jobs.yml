@@ -1,0 +1,51 @@
+# 从 docs/observability/效能度量与可观测性设计.md §5.3 原样抽出。
+# 规则名、表达式、labels、annotations 与文档一致，没有新增告警。
+# promtool 只做过语法检查，还没有加载到真实 Prometheus。
+groups:
+- name: async-and-jobs
+  rules:
+  - alert: MQBacklogHigh
+    expr: max by (queue) (rabbitmq_queue_messages_ready{queue=~"ai\\..*|metrics\\..*"}) > 500
+    for: 10m
+    labels: {severity: warning, team: platform}
+  - alert: MQDeadLetterNotEmpty
+    expr: max by (queue) (rabbitmq_queue_messages_ready{queue=~".*\\.dlq"}) > 0
+    for: 5m
+    labels: {severity: warning, team: platform}
+  - alert: OutboxLagHigh
+    expr: tpm_outbox_pending > 1000 or histogram_quantile(0.95, sum by (le) (rate(tpm_outbox_publish_lag_seconds_bucket[10m]))) > 60
+    for: 10m
+    labels: {severity: warning, team: platform}
+  - alert: WeeklyReportJobFailed
+    expr: increase(tpm_job_runs_total{job="weekly_report",status="FAILED"}[1h]) > 0
+    labels: {severity: critical, team: ai}
+  - alert: WeeklyReportNotReady
+    # 周一 08:30（UTC+8）仍未生成完成：留 30 分钟人工补跑，避免 09:00 发布落空（Prometheus 用 UTC，08:30 UTC+8 = 00:30 UTC）
+    expr: |
+      (time() - tpm_report_generation_done_timestamp_seconds{report_type="weekly"}) > 6 * 3600
+      and on() day_of_week() == 1 and on() (hour() * 60 + minute()) >= 30
+    labels: {severity: critical, team: ai}
+    annotations:
+      summary: "周报 08:30 仍未全部生成，09:00 统一发布有风险，按部门重跑（幂等）"
+  - alert: MonthlyReportNotReady
+    expr: |
+      (time() - tpm_report_generation_done_timestamp_seconds{report_type="monthly"}) > 6 * 3600
+      and on() day_of_month() == 1 and on() (hour() * 60 + minute()) >= 30
+    labels: {severity: critical, team: ai}
+    annotations:
+      summary: "月报 08:30 仍未全部生成，09:00 统一发布有风险"
+  - alert: ReportPublishLate
+    expr: sum by (report_type) (increase(tpm_report_publish_total{on_time="false"}[1h])) > 0
+    labels: {severity: warning, team: ai}
+    annotations:
+      summary: "{{ $labels.report_type }} 报告未在 09:05 前发布"
+    # 注：day_of_week()/day_of_month() 按 UTC 计算，周一/1 日 00:30 UTC 即 08:30 UTC+8，日期一致
+  - alert: DailyMetricsJobStale
+    expr: (time() - tpm_job_last_success_timestamp_seconds{job="metric_daily"}) > 26 * 3600
+    labels: {severity: warning, team: data}
+  - alert: MetricsReconcileDiff
+    expr: max(obs_reconcile_diff_ratio) > 0.005
+    labels: {severity: warning, team: data}
+  - alert: ObsRecorderDropping
+    expr: sum(increase(obs_recorder_dropped_total[10m])) > 0
+    labels: {severity: info, team: platform}
