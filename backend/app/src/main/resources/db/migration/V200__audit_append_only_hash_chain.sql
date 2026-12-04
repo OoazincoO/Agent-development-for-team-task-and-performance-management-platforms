@@ -1,50 +1,47 @@
--- Flyway V901
--- audit.audit_log：只追加、按租户哈希链。
--- 字段以技术设计文档第 7 章为底，并补上安全设计第 8 节要求的
--- confirmed_by、data_scope、request_id、user_agent。
--- actor_user_id = 发起人；agent_id = 执行方（委托令牌的 act / delegated，本人操作时为空）。
--- resource_type + resource_id = 资源。
--- 版本号可与架构师的迁移重排。本文件不包含口令。
+-- 依赖 PR #7 的 V1__tenant_org_user.sql 先执行。
+-- 不重复创建 app_rw / app_owner / auth_definer，也不重建 audit.audit_log 或业务表。
+-- #7 的审计表已经有 confirmed_by、data_scope、request_id、user_agent、prev_hash、hash，这里不 ADD COLUMN。
+-- 版本放在 V200，避开底座 V1–V99 和指标表 V100–V103。合并前必须先合入 #7。
+-- RLS 沿用 V1 的 tenant_isolation（ENABLE + FORCE，current_setting 不带 missing_ok），不再另写一套策略。
 
-CREATE EXTENSION IF NOT EXISTS pgcrypto;
+CREATE ROLE ai_ro
+    NOLOGIN
+    NOSUPERUSER
+    NOCREATEDB
+    NOCREATEROLE
+    NOREPLICATION
+    NOBYPASSRLS
+    NOINHERIT;
 
-CREATE SEQUENCE audit.audit_log_id_seq AS bigint;
+CREATE ROLE obs_ops
+    NOLOGIN
+    NOSUPERUSER
+    NOCREATEDB
+    NOCREATEROLE
+    NOREPLICATION
+    NOBYPASSRLS
+    NOINHERIT;
 
-CREATE TABLE audit.audit_log (
-    tenant_id       BIGINT        NOT NULL,
-    id              BIGINT        NOT NULL,
-    actor_user_id   BIGINT,
-    agent_id        TEXT,
-    action          TEXT          NOT NULL,
-    resource_type   TEXT,
-    resource_id     TEXT,
-    result          VARCHAR(16),
-    detail          JSONB         NOT NULL DEFAULT '{}'::jsonb,
-    ip              INET,
-    trace_id        TEXT,
-    request_id      TEXT,
-    confirmed_by    BIGINT,
-    data_scope      VARCHAR(16),
-    user_agent      TEXT,
-    prev_hash       TEXT          NOT NULL,
-    hash            TEXT          NOT NULL,
-    created_at      TIMESTAMPTZ   NOT NULL DEFAULT now(),
-    PRIMARY KEY (tenant_id, id),
-    CONSTRAINT audit_log_prev_hash_hex CHECK (prev_hash ~ '^[0-9a-f]{64}$'),
-    CONSTRAINT audit_log_hash_hex CHECK (hash ~ '^[0-9a-f]{64}$')
-);
+CREATE ROLE audit_owner
+    NOLOGIN
+    NOSUPERUSER
+    NOCREATEDB
+    NOCREATEROLE
+    NOREPLICATION
+    NOBYPASSRLS
+    NOINHERIT;
 
-COMMENT ON TABLE audit.audit_log IS
-    '只追加审计日志。hash = sha256(prev_hash || canonical_json(除 hash 外的字段))，按 tenant_id 成链。';
-COMMENT ON COLUMN audit.audit_log.actor_user_id IS '发起人（actor）。';
-COMMENT ON COLUMN audit.audit_log.agent_id IS '执行方（act / delegated）。AI 代办时为智能体标识，本人直接操作时为空。';
-COMMENT ON COLUMN audit.audit_log.resource_type IS '资源类型。与 resource_id 一起表示被操作的资源。';
-COMMENT ON COLUMN audit.audit_log.resource_id IS '资源标识。';
-COMMENT ON COLUMN audit.audit_log.confirmed_by IS 'L2 人工确认人。';
-COMMENT ON COLUMN audit.audit_log.data_scope IS '操作时的数据范围：SELF、DEPT_AND_SUB、ALL、AGG。';
-COMMENT ON COLUMN audit.audit_log.detail IS '参数摘要和变更前后的关键字段。不放敏感正文、口令或令牌。';
-COMMENT ON COLUMN audit.audit_log.prev_hash IS '同租户上一条的 hash。链首为 64 个 0。';
-COMMENT ON COLUMN audit.audit_log.hash IS '本行哈希。由触发器写入，客户端传入的值会被覆盖。';
+COMMENT ON ROLE ai_ro IS
+    'AI 服务组角色。NOLOGIN、NOBYPASSRLS。对 biz 只读。';
+COMMENT ON ROLE obs_ops IS
+    '运维组角色。NOLOGIN、NOBYPASSRLS。审计表只有经函数的 INSERT。';
+COMMENT ON ROLE audit_owner IS
+    'audit.audit_log 的所有者。不作为应用连接角色，口令不写进迁移。';
+
+GRANT USAGE ON SCHEMA biz TO ai_ro;
+GRANT USAGE ON SCHEMA audit TO obs_ops, audit_owner;
+GRANT SELECT ON ALL TABLES IN SCHEMA biz TO ai_ro;
+ALTER DEFAULT PRIVILEGES IN SCHEMA biz GRANT SELECT ON TABLES TO ai_ro;
 
 CREATE FUNCTION audit.genesis_hash()
 RETURNS text
@@ -115,7 +112,9 @@ AS $body$
     )
 $body$;
 
--- 所有 INSERT（含直接 INSERT）都在这里串行并覆盖 prev_hash/hash，避免绕过写入函数分叉。
+-- 直接 INSERT（含底座 AuditService）也会走这个触发器。
+-- 不改调用方传入的 id：底座用雪花算法自行分配。
+-- 按 created_at、id 取链尾，与 V1 的 idx_audit_log_tail 一致。
 CREATE FUNCTION audit.assign_hash_chain()
 RETURNS trigger
 LANGUAGE plpgsql
@@ -126,32 +125,36 @@ DECLARE
     v_prev text;
     v_payload jsonb;
 BEGIN
-    IF NEW.tenant_id IS NULL THEN
-        RAISE EXCEPTION 'audit.audit_log.tenant_id is required'
+    IF NEW.tenant_id IS NULL OR NEW.id IS NULL THEN
+        RAISE EXCEPTION 'audit.audit_log.tenant_id and id are required'
             USING ERRCODE = '23502';
     END IF;
 
-    -- 不带 missing_ok：未设置 app.tenant_id 时这里就失败，而不是静默另起一条链。
     IF current_setting('app.tenant_id')::bigint IS DISTINCT FROM NEW.tenant_id THEN
         RAISE EXCEPTION 'audit insert tenant_id does not match app.tenant_id'
             USING ERRCODE = '42501';
     END IF;
 
-    -- 文档要求按租户 pg_advisory_xact_lock(tenant_id)，锁保持到事务结束。
-    -- 必须在 nextval 之前取得锁，否则并发事务会先拿走序号再排队，链按 id 排序时会分叉。
     PERFORM pg_advisory_xact_lock(NEW.tenant_id);
 
-    NEW.id := nextval('audit.audit_log_id_seq');
     IF NEW.created_at IS NULL THEN
-        NEW.created_at := now();
+        NEW.created_at := clock_timestamp();
     END IF;
     NEW.detail := COALESCE(NEW.detail, '{}'::jsonb);
 
+    -- 链尾是还没有后继的那一行。不能按事务开始时的 created_at 排序，
+    -- 否则后拿到锁的事务可能带着更早的时间戳插到链头前面。
     SELECT existing.hash
       INTO v_prev
       FROM audit.audit_log AS existing
      WHERE existing.tenant_id = NEW.tenant_id
-     ORDER BY existing.id DESC
+       AND NOT EXISTS (
+            SELECT 1
+              FROM audit.audit_log AS child
+             WHERE child.tenant_id = existing.tenant_id
+               AND child.prev_hash = existing.hash
+       )
+     ORDER BY existing.created_at DESC, existing.id DESC
      LIMIT 1;
 
     IF NOT FOUND THEN
@@ -209,16 +212,15 @@ CREATE TRIGGER trg_audit_no_truncate
     FOR EACH STATEMENT
     EXECUTE FUNCTION audit.forbid_mutation();
 
-SELECT biz.apply_tenant_rls('audit', 'audit_log');
-
 CREATE FUNCTION audit.append_audit_log(
     p_tenant_id bigint,
+    p_id bigint,
     p_action text,
+    p_result text,
     p_actor_user_id bigint DEFAULT NULL,
     p_agent_id text DEFAULT NULL,
     p_resource_type text DEFAULT NULL,
     p_resource_id text DEFAULT NULL,
-    p_result text DEFAULT NULL,
     p_detail jsonb DEFAULT '{}'::jsonb,
     p_ip inet DEFAULT NULL,
     p_trace_id text DEFAULT NULL,
@@ -244,6 +246,7 @@ BEGIN
 
     INSERT INTO audit.audit_log (
         tenant_id,
+        id,
         actor_user_id,
         agent_id,
         action,
@@ -259,6 +262,7 @@ BEGIN
         user_agent
     ) VALUES (
         p_tenant_id,
+        p_id,
         p_actor_user_id,
         p_agent_id,
         p_action,
@@ -279,9 +283,7 @@ BEGIN
 END;
 $body$;
 
--- 校验函数的所有者是执行迁移的用户（部署时应为超级用户，或单独的 BYPASSRLS 迁移角色）。
--- 应用四个角色保持 NOBYPASSRLS，且只有 audit_owner 可以执行本函数。
--- 若所有者不能绕过 RLS，函数直接失败，避免只校验到当前租户却报告整链完好。
+-- 所有者必须能读全部租户的链。应用角色保持 NOBYPASSRLS，不能执行本函数。
 CREATE FUNCTION audit.verify_hash_chain(p_tenant_id bigint DEFAULT NULL)
 RETURNS TABLE (
     tenant_id bigint,
@@ -301,6 +303,7 @@ DECLARE
     v_row record;
     v_count bigint;
     v_expected text;
+    v_expected_count bigint;
     v_reason text;
     v_broken bigint;
     v_ok boolean;
@@ -329,20 +332,35 @@ BEGIN
         v_broken := NULL;
         v_reason := NULL;
 
-        FOR v_row IN
-            SELECT *
+        LOOP
+            SELECT count(*)
+              INTO v_expected_count
               FROM audit.audit_log AS existing
              WHERE existing.tenant_id = v_tenant
-             ORDER BY existing.id
-        LOOP
-            v_count := v_count + 1;
-            IF v_row.prev_hash IS DISTINCT FROM v_prev THEN
+               AND existing.prev_hash = v_prev;
+
+            IF v_expected_count > 1 THEN
                 v_ok := false;
-                v_broken := v_row.id;
                 v_reason := 'prev_hash mismatch (fork or gap)';
+                SELECT existing.id
+                  INTO v_broken
+                  FROM audit.audit_log AS existing
+                 WHERE existing.tenant_id = v_tenant
+                   AND existing.prev_hash = v_prev
+                 ORDER BY existing.id
+                 LIMIT 1;
                 EXIT;
             END IF;
 
+            EXIT WHEN v_expected_count = 0;
+
+            SELECT *
+              INTO v_row
+              FROM audit.audit_log AS existing
+             WHERE existing.tenant_id = v_tenant
+               AND existing.prev_hash = v_prev;
+
+            v_count := v_count + 1;
             v_expected := audit.row_hash(
                 v_row.prev_hash,
                 audit.canonical_payload(
@@ -374,7 +392,33 @@ BEGIN
             END IF;
 
             v_prev := v_row.hash;
+            IF v_count > 1000000 THEN
+                v_ok := false;
+                v_broken := v_row.id;
+                v_reason := 'prev_hash mismatch (fork or gap)';
+                EXIT;
+            END IF;
         END LOOP;
+
+        IF v_ok AND v_count <> (
+            SELECT count(*) FROM audit.audit_log AS existing WHERE existing.tenant_id = v_tenant
+        ) THEN
+            v_ok := false;
+            v_reason := 'prev_hash mismatch (fork or gap)';
+            SELECT existing.id
+              INTO v_broken
+              FROM audit.audit_log AS existing
+             WHERE existing.tenant_id = v_tenant
+               AND existing.prev_hash IS DISTINCT FROM audit.genesis_hash()
+               AND NOT EXISTS (
+                    SELECT 1
+                      FROM audit.audit_log AS parent
+                     WHERE parent.tenant_id = existing.tenant_id
+                       AND parent.hash = existing.prev_hash
+               )
+             ORDER BY existing.id
+             LIMIT 1;
+        END IF;
 
         tenant_id := v_tenant;
         checked_rows := v_count;
@@ -396,15 +440,12 @@ END;
 $body$;
 
 ALTER TABLE audit.audit_log OWNER TO audit_owner;
-ALTER SEQUENCE audit.audit_log_id_seq OWNER TO audit_owner;
 ALTER FUNCTION audit.assign_hash_chain() OWNER TO audit_owner;
 ALTER FUNCTION audit.append_audit_log(
-    bigint, text, bigint, text, text, text, text, jsonb, inet, text, text, bigint, text, text
+    bigint, bigint, text, text, bigint, text, text, text, jsonb, inet, text, text, bigint, text, text
 ) OWNER TO audit_owner;
 
-REVOKE ALL ON TABLE audit.audit_log FROM PUBLIC;
 REVOKE UPDATE, DELETE, TRUNCATE ON TABLE audit.audit_log FROM PUBLIC, app_rw, ai_ro, obs_ops;
-GRANT INSERT, SELECT ON TABLE audit.audit_log TO app_rw;
 GRANT INSERT ON TABLE audit.audit_log TO obs_ops;
 GRANT SELECT ON TABLE audit.audit_log TO audit_owner;
 
@@ -416,7 +457,7 @@ REVOKE ALL ON FUNCTION audit.row_hash(text, jsonb) FROM PUBLIC;
 REVOKE ALL ON FUNCTION audit.assign_hash_chain() FROM PUBLIC;
 REVOKE ALL ON FUNCTION audit.forbid_mutation() FROM PUBLIC;
 REVOKE ALL ON FUNCTION audit.append_audit_log(
-    bigint, text, bigint, text, text, text, text, jsonb, inet, text, text, bigint, text, text
+    bigint, bigint, text, text, bigint, text, text, text, jsonb, inet, text, text, bigint, text, text
 ) FROM PUBLIC;
 REVOKE ALL ON FUNCTION audit.verify_hash_chain(bigint) FROM PUBLIC;
 
@@ -428,6 +469,6 @@ GRANT EXECUTE ON FUNCTION audit.row_hash(text, jsonb) TO audit_owner;
 GRANT EXECUTE ON FUNCTION audit.assign_hash_chain() TO app_rw, obs_ops, audit_owner;
 GRANT EXECUTE ON FUNCTION audit.forbid_mutation() TO app_rw, ai_ro, obs_ops, audit_owner;
 GRANT EXECUTE ON FUNCTION audit.append_audit_log(
-    bigint, text, bigint, text, text, text, text, jsonb, inet, text, text, bigint, text, text
+    bigint, bigint, text, text, bigint, text, text, text, jsonb, inet, text, text, bigint, text, text
 ) TO app_rw, obs_ops;
 GRANT EXECUTE ON FUNCTION audit.verify_hash_chain(bigint) TO audit_owner;
