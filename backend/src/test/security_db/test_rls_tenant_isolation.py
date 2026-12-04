@@ -45,7 +45,15 @@ def test_sec20_example_and_audit_tables_force_rls(admin_conn):
         """
     ).fetchall()
     found = {(row["schema_name"], row["table_name"]): row for row in rows}
-    for key in (("audit", "audit_log"), ("biz", "task"), ("biz", "tenant")):
+    for key in (
+        ("audit", "audit_log"),
+        ("biz", "org_dept"),
+        ("biz", "org_dept_closure"),
+        ("biz", "role_permission"),
+        ("biz", "sys_user"),
+        ("biz", "tenant"),
+        ("biz", "user_role"),
+    ):
         assert found[key]["enabled"] is True
         assert found[key]["forced"] is True
 
@@ -57,9 +65,9 @@ def test_sec20_example_and_audit_tables_force_rls(admin_conn):
         ORDER BY 1, 2
         """
     ).fetchall()
-    assert {(row["schemaname"], row["tablename"]) for row in policies} == {
+    assert {(row["schemaname"], row["tablename"]) for row in policies} >= {
         ("audit", "audit_log"),
-        ("biz", "task"),
+        ("biz", "org_dept"),
         ("biz", "tenant"),
     }
     for row in policies:
@@ -73,9 +81,9 @@ def test_sec20_sec01_login_role_reads_only_own_tasks(db, dsn_name):
     with connect_as(db, dsn_name) as conn:
         with conn.transaction(force_rollback=True):
             set_tenant(conn, TENANT_A)
-            rows = _rows(conn, "SELECT tenant_id, id, title FROM biz.task ORDER BY id")
-            assert [(row["tenant_id"], row["id"], row["title"]) for row in rows] == [
-                (TENANT_A, 1, "task-a")
+            rows = _rows(conn, "SELECT tenant_id, id, name FROM biz.org_dept ORDER BY id")
+            assert [(row["tenant_id"], row["id"], row["name"]) for row in rows] == [
+                (TENANT_A, 1, "dept-a")
             ]
 
 
@@ -93,26 +101,26 @@ def test_sec20_obs_has_no_biz_privilege_by_default(db):
         with conn.transaction(force_rollback=True):
             set_tenant(conn, TENANT_A)
             with pytest.raises(psycopg.Error) as exc:
-                conn.execute("SELECT id FROM biz.task")
+                conn.execute("SELECT id FROM biz.org_dept")
             assert exc.value.sqlstate == "42501"
 
 
 def test_sec20_sec01_obs_is_constrained_when_select_is_granted(db):
     admin = psycopg.connect(db["admin_dsn"], autocommit=True)
     admin.execute("GRANT USAGE ON SCHEMA biz TO obs_ops")
-    admin.execute("GRANT SELECT ON biz.task, biz.tenant TO obs_ops")
+    admin.execute("GRANT SELECT ON biz.org_dept, biz.tenant TO obs_ops")
     try:
         with connect_as(db, "obs_dsn") as conn:
             with conn.transaction(force_rollback=True):
                 set_tenant(conn, TENANT_A)
-                rows = _rows(conn, "SELECT tenant_id, id FROM biz.task ORDER BY id")
+                rows = _rows(conn, "SELECT tenant_id, id FROM biz.org_dept ORDER BY id")
                 assert [(row["tenant_id"], row["id"]) for row in rows] == [(TENANT_A, 1)]
             with conn.transaction(force_rollback=True):
                 with pytest.raises(psycopg.Error) as exc:
-                    conn.execute("SELECT id FROM biz.task")
+                    conn.execute("SELECT id FROM biz.org_dept")
                 assert exc.value.sqlstate in {"42704", "22P02"}
     finally:
-        admin.execute("REVOKE SELECT ON biz.task, biz.tenant FROM obs_ops")
+        admin.execute("REVOKE SELECT ON biz.org_dept, biz.tenant FROM obs_ops")
         admin.execute("REVOKE USAGE ON SCHEMA biz FROM obs_ops")
         admin.close()
 
@@ -122,12 +130,12 @@ def test_sec20_sec01_app_cannot_update_other_tenant(db):
         with conn.transaction(force_rollback=True):
             set_tenant(conn, TENANT_A)
             updated = conn.execute(
-                "UPDATE biz.task SET title = 'hacked' WHERE tenant_id = %s RETURNING id",
+                "UPDATE biz.org_dept SET name = 'hacked' WHERE tenant_id = %s RETURNING id",
                 (TENANT_B,),
             ).fetchall()
             assert updated == []
-            own = conn.execute("SELECT title FROM biz.task WHERE id = 1").fetchone()
-            assert own["title"] == "task-a"
+            own = conn.execute("SELECT name FROM biz.org_dept WHERE id = 1").fetchone()
+            assert own["name"] == "dept-a"
 
 
 def test_sec20_sec01_app_cannot_delete_other_tenant(db):
@@ -135,11 +143,11 @@ def test_sec20_sec01_app_cannot_delete_other_tenant(db):
         with conn.transaction(force_rollback=True):
             set_tenant(conn, TENANT_A)
             deleted = conn.execute(
-                "DELETE FROM biz.task WHERE tenant_id = %s RETURNING id",
+                "DELETE FROM biz.org_dept WHERE tenant_id = %s RETURNING id",
                 (TENANT_B,),
             ).fetchall()
             assert deleted == []
-            assert conn.execute("SELECT id FROM biz.task").fetchall() == [{"id": 1}]
+            assert conn.execute("SELECT id FROM biz.org_dept").fetchall() == [{"id": 1}]
 
 
 def test_sec20_sec01_app_cross_tenant_insert_is_rejected(db):
@@ -148,7 +156,7 @@ def test_sec20_sec01_app_cross_tenant_insert_is_rejected(db):
             set_tenant(conn, TENANT_A)
             with pytest.raises(psycopg.Error) as exc:
                 conn.execute(
-                    "INSERT INTO biz.task (tenant_id, id, title, status) VALUES (%s, 9, 'x', 'TODO')",
+                    "INSERT INTO biz.org_dept (tenant_id, id, name) VALUES (%s, 9, 'x')",
                     (TENANT_B,),
                 )
             assert exc.value.sqlstate == "42501"
@@ -160,7 +168,7 @@ def test_sec20_sec01_app_cannot_move_row_to_other_tenant(db):
         with conn.transaction(force_rollback=True):
             set_tenant(conn, TENANT_A)
             with pytest.raises(psycopg.Error) as exc:
-                conn.execute("UPDATE biz.task SET tenant_id = %s WHERE id = 1", (TENANT_B,))
+                conn.execute("UPDATE biz.org_dept SET tenant_id = %s WHERE id = 1", (TENANT_B,))
             assert exc.value.sqlstate == "42501"
             assert "row-level security" in str(exc.value).lower()
 
@@ -170,19 +178,19 @@ def test_sec20_app_can_insert_own_tenant_inside_transaction(db):
         with conn.transaction(force_rollback=True):
             set_tenant(conn, TENANT_A)
             conn.execute(
-                "INSERT INTO biz.task (tenant_id, id, title, status) VALUES (%s, 3, 'new', 'TODO')",
+                "INSERT INTO biz.org_dept (tenant_id, id, name) VALUES (%s, 3, 'new')",
                 (TENANT_A,),
             )
-            ids = [row["id"] for row in _rows(conn, "SELECT id FROM biz.task ORDER BY id")]
+            ids = [row["id"] for row in _rows(conn, "SELECT id FROM biz.org_dept ORDER BY id")]
             assert ids == [1, 3]
 
 
 @pytest.mark.parametrize(
     "statement",
     [
-        "INSERT INTO biz.task (tenant_id, id, title, status) VALUES (101, 4, 'ai', 'TODO')",
-        "UPDATE biz.task SET title = 'ai' WHERE id = 1",
-        "DELETE FROM biz.task WHERE id = 1",
+        "INSERT INTO biz.org_dept (tenant_id, id, name) VALUES (101, 4, 'ai')",
+        "UPDATE biz.org_dept SET name = 'ai' WHERE id = 1",
+        "DELETE FROM biz.org_dept WHERE id = 1",
     ],
 )
 def test_sec20_ai_cannot_write_business_tables(db, statement):
@@ -199,7 +207,7 @@ def test_sec20_missing_tenant_setting_errors_on_select(db, dsn_name):
     with connect_as(db, dsn_name) as conn:
         with conn.transaction(force_rollback=True):
             with pytest.raises(psycopg.Error) as exc:
-                conn.execute("SELECT id FROM biz.task")
+                conn.execute("SELECT id FROM biz.org_dept")
             assert exc.value.sqlstate == "42704"
 
 
@@ -217,7 +225,7 @@ def test_sec20_missing_tenant_setting_errors_on_insert(db):
         with conn.transaction(force_rollback=True):
             with pytest.raises(psycopg.Error) as exc:
                 conn.execute(
-                    "INSERT INTO biz.task (tenant_id, id, title, status) VALUES (101, 5, 'x', 'TODO')"
+                    "INSERT INTO biz.org_dept (tenant_id, id, name) VALUES (101, 5, 'x')"
                 )
             assert exc.value.sqlstate == "42704"
 
@@ -228,7 +236,7 @@ def test_sec20_invalid_tenant_setting_errors(db, raw_value):
         with conn.transaction(force_rollback=True):
             conn.execute("SELECT set_config('app.tenant_id', %s, true)", (raw_value,))
             with pytest.raises(psycopg.Error) as exc:
-                conn.execute("SELECT id FROM biz.task")
+                conn.execute("SELECT id FROM biz.org_dept")
             assert exc.value.sqlstate == "22P02"
 
 
@@ -243,64 +251,64 @@ def test_sec20_set_local_does_not_leak_to_next_transaction(db):
             current = conn.execute("SELECT current_setting('app.tenant_id', true) AS tenant_id").fetchone()
             assert current["tenant_id"] in (None, "")
             with pytest.raises(psycopg.Error) as exc:
-                conn.execute("SELECT id FROM biz.task")
+                conn.execute("SELECT id FROM biz.org_dept")
             assert exc.value.sqlstate in {"42704", "22P02"}
 
 
 def test_sec20_force_rls_constrains_table_owner(db):
     admin = psycopg.connect(db["admin_dsn"], autocommit=True, row_factory=dict_row)
     original = admin.execute(
-        "SELECT tableowner FROM pg_tables WHERE schemaname = 'biz' AND tablename = 'task'"
+        "SELECT tableowner FROM pg_tables WHERE schemaname = 'biz' AND tablename = 'org_dept'"
     ).fetchone()["tableowner"]
-    admin.execute("ALTER TABLE biz.task OWNER TO sec_app")
+    admin.execute("ALTER TABLE biz.org_dept OWNER TO sec_app")
     try:
         owner = admin.execute(
-            "SELECT tableowner FROM pg_tables WHERE schemaname = 'biz' AND tablename = 'task'"
+            "SELECT tableowner FROM pg_tables WHERE schemaname = 'biz' AND tablename = 'org_dept'"
         ).fetchone()["tableowner"]
         assert owner == "sec_app"
         with connect_as(db, "app_dsn") as conn:
             with conn.transaction(force_rollback=True):
                 set_tenant(conn, TENANT_A)
-                rows = _rows(conn, "SELECT tenant_id, id FROM biz.task ORDER BY id")
+                rows = _rows(conn, "SELECT tenant_id, id FROM biz.org_dept ORDER BY id")
                 assert [(row["tenant_id"], row["id"]) for row in rows] == [(TENANT_A, 1)]
             with conn.transaction(force_rollback=True):
                 with pytest.raises(psycopg.Error) as exc:
-                    conn.execute("SELECT id FROM biz.task")
+                    conn.execute("SELECT id FROM biz.org_dept")
                 assert exc.value.sqlstate in {"42704", "22P02"}
     finally:
-        admin.execute(sql.SQL("ALTER TABLE biz.task OWNER TO {}").format(sql.Identifier(original)))
+        admin.execute(sql.SQL("ALTER TABLE biz.org_dept OWNER TO {}").format(sql.Identifier(original)))
         admin.close()
 
 
 def test_sec20_owner_cannot_disable_rls_with_row_security_off(db):
     admin = psycopg.connect(db["admin_dsn"], autocommit=True, row_factory=dict_row)
     original = admin.execute(
-        "SELECT tableowner FROM pg_tables WHERE schemaname = 'biz' AND tablename = 'task'"
+        "SELECT tableowner FROM pg_tables WHERE schemaname = 'biz' AND tablename = 'org_dept'"
     ).fetchone()["tableowner"]
-    admin.execute("ALTER TABLE biz.task OWNER TO sec_app")
+    admin.execute("ALTER TABLE biz.org_dept OWNER TO sec_app")
     try:
         with connect_as(db, "app_dsn") as conn:
             with conn.transaction(force_rollback=True):
                 conn.execute("SET LOCAL row_security = off")
                 set_tenant(conn, TENANT_A)
                 with pytest.raises(psycopg.Error) as exc:
-                    conn.execute("SELECT tenant_id, id FROM biz.task")
+                    conn.execute("SELECT tenant_id, id FROM biz.org_dept")
                 assert exc.value.sqlstate == "42501"
     finally:
-        admin.execute(sql.SQL("ALTER TABLE biz.task OWNER TO {}").format(sql.Identifier(original)))
+        admin.execute(sql.SQL("ALTER TABLE biz.org_dept OWNER TO {}").format(sql.Identifier(original)))
         admin.close()
 
 
 def test_sec20_non_owner_role_is_also_forced(db, admin_conn):
     owner = admin_conn.execute(
-        "SELECT tableowner FROM pg_tables WHERE schemaname = 'biz' AND tablename = 'task'"
+        "SELECT tableowner FROM pg_tables WHERE schemaname = 'biz' AND tablename = 'org_dept'"
     ).fetchone()["tableowner"]
     assert owner != "sec_ai"
     with connect_as(db, "ai_dsn") as conn:
         with conn.transaction(force_rollback=True):
             set_tenant(conn, TENANT_A)
             hidden = conn.execute(
-                "SELECT id FROM biz.task WHERE tenant_id = %s",
+                "SELECT id FROM biz.org_dept WHERE tenant_id = %s",
                 (TENANT_B,),
             ).fetchall()
             assert hidden == []
@@ -316,7 +324,8 @@ def test_sec20_audit_log_reads_are_tenant_scoped(db):
                     p_tenant_id => %s,
                     p_action => 'task.read',
                     p_actor_user_id => 1,
-                    p_result => 'OK'
+                    p_id => 1,
+                    p_result => 'SUCCESS'
                 )
                 """,
                 (TENANT_A,),
@@ -331,7 +340,8 @@ def test_sec20_audit_log_reads_are_tenant_scoped(db):
                     p_tenant_id => %s,
                     p_action => 'task.read',
                     p_actor_user_id => 2,
-                    p_result => 'OK'
+                    p_id => 1,
+                    p_result => 'SUCCESS'
                 )
                 """,
                 (TENANT_B,),

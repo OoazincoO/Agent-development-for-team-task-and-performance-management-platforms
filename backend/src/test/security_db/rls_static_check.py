@@ -2,19 +2,26 @@
 
 from __future__ import annotations
 
+import os
 import re
+import subprocess
 from pathlib import Path
 
+REPO_ROOT = Path(__file__).resolve().parents[4]
 MIGRATION_DIR = (
-    Path(__file__).resolve().parents[2] / "main" / "resources" / "db" / "migration"
+    REPO_ROOT / "backend" / "app" / "src" / "main" / "resources" / "db" / "migration"
+)
+FOUNDATION_REF = (
+    "origin/feat/backend-foundation:"
+    "backend/app/src/main/resources/db/migration/V1__tenant_org_user.sql"
 )
 
 _ONE_ARG_SETTING = re.compile(
-    r"current_setting\(\s*'app\.tenant_id'\s*\)",
+    r"current_setting\(\s*'{1,2}app\.tenant_id'{1,2}\s*\)",
     re.IGNORECASE,
 )
 _TWO_ARG_SETTING = re.compile(
-    r"current_setting\(\s*'app\.tenant_id'\s*,",
+    r"current_setting\(\s*'{1,2}app\.tenant_id'{1,2}\s*,",
     re.IGNORECASE,
 )
 _APPLY_CALL = re.compile(
@@ -25,17 +32,52 @@ _PASSWORD = re.compile(r"\bPASSWORD\b", re.IGNORECASE)
 _DOLLAR = re.compile(r"\$[A-Za-z0-9_]*\$")
 
 
+def foundation_sql() -> str:
+    override = os.environ.get("FOUNDATION_MIGRATION")
+    if override:
+        return Path(override).read_text(encoding="utf-8")
+    completed = subprocess.run(
+        ["git", "show", FOUNDATION_REF],
+        cwd=REPO_ROOT,
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    if completed.returncode != 0:
+        raise RuntimeError(
+            "cannot read PR #7 migration; fetch origin/feat/backend-foundation\n"
+            + completed.stderr
+        )
+    return completed.stdout
+
+
 def migration_sql(directory: Path | None = None) -> str:
     root = directory or MIGRATION_DIR
     files = sorted(root.glob("V*.sql"))
-    if not files:
-        return ""
-    parts = []
+    parts = ["-- V1 foundation\n", foundation_sql(), "\n"]
     for path in files:
         parts.append(f"-- {path.name}\n")
         parts.append(path.read_text(encoding="utf-8"))
         parts.append("\n")
     return "".join(parts)
+
+
+def _tables_covered_by_rls_loop(sql: str) -> set[tuple[str, str]]:
+    """底座用一个 ARRAY 循环给多张表套同一条 FORCE RLS 策略。"""
+    covered: set[tuple[str, str]] = set()
+    for match in re.finditer(r"ARRAY\s*\[(.*?)\]", sql, re.IGNORECASE | re.DOTALL):
+        window = sql[match.end() : match.end() + 2000]
+        upper = window.upper()
+        if "ENABLE ROW LEVEL SECURITY" not in upper or "FORCE ROW LEVEL SECURITY" not in upper:
+            continue
+        if _ONE_ARG_SETTING.search(window) is None or _TWO_ARG_SETTING.search(window) is not None:
+            continue
+        for name in re.finditer(
+            r"'([A-Za-z_][A-Za-z0-9_]*)\.([A-Za-z_][A-Za-z0-9_]*)'",
+            match.group(1),
+        ):
+            covered.add((name.group(1), name.group(2)))
+    return covered
 
 
 def strip_sql_comments(sql: str) -> str:
@@ -225,6 +267,7 @@ def check_sql(sql: str) -> list[str]:
         errors.append("SEC-21: biz.apply_tenant_rls does not enable FORCE RLS with a strict tenant setting")
 
     applied = {(schema, table) for schema, table in _APPLY_CALL.findall(stripped)}
+    loop_covered = _tables_covered_by_rls_loop(stripped)
     visible_sql = _mask_dollar_bodies(stripped)
     for schema, table, body, qualified in _create_tables(visible_sql):
         if not _has_column(body, "tenant_id"):
@@ -234,12 +277,12 @@ def check_sql(sql: str) -> list[str]:
             errors.append(f"SEC-21: {display} has tenant_id but is not schema-qualified")
             continue
         enable, force, policy_ok = _explicit_rls(stripped, schema, table)
-        covered_by_template = template_ok and (schema, table) in applied
-        if not (enable or covered_by_template):
+        covered = (template_ok and (schema, table) in applied) or (schema, table) in loop_covered
+        if not (enable or covered):
             errors.append(f"SEC-21: {display} is missing ENABLE ROW LEVEL SECURITY")
-        if not (force or covered_by_template):
+        if not (force or covered):
             errors.append(f"SEC-21: {display} is missing FORCE ROW LEVEL SECURITY")
-        if not (policy_ok or covered_by_template):
+        if not (policy_ok or covered):
             errors.append(
                 f"SEC-21: {display} is missing a tenant_isolation policy on current_setting('app.tenant_id')"
             )

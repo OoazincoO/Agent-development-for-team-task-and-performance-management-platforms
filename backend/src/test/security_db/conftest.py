@@ -1,4 +1,4 @@
-"""在独立数据库上按 Flyway 顺序执行 V900 起的迁移，并建立仅测试使用的登录角色。"""
+"""先执行 PR #7 的 V1，再执行本 PR 的 V200，然后建立仅测试使用的登录角色。"""
 
 from __future__ import annotations
 
@@ -17,8 +17,9 @@ import pytest
 from psycopg import sql
 from psycopg.rows import dict_row
 
+REPO_ROOT = Path(__file__).resolve().parents[4]
 MIGRATION_DIR = (
-    Path(__file__).resolve().parents[2] / "main" / "resources" / "db" / "migration"
+    REPO_ROOT / "backend" / "app" / "src" / "main" / "resources" / "db" / "migration"
 )
 TEST_DB = os.environ.get("SECURITY_TEST_DB", "teamtask_security")
 LOGIN_ROLES = {
@@ -34,6 +35,7 @@ GROUP_FOR_LOGIN = {
     "audit": "audit_owner",
 }
 GROUP_ROLES = tuple(GROUP_FOR_LOGIN.values())
+FOUNDATION_ROLES = ("app_owner", "auth_definer")
 
 
 def _admin_kwargs(dbname: str) -> dict[str, object]:
@@ -47,45 +49,53 @@ def _admin_kwargs(dbname: str) -> dict[str, object]:
     }
 
 
+def _psql_file(admin_kwargs: dict[str, object], path: Path) -> None:
+    env = os.environ.copy()
+    env["PGPASSWORD"] = str(admin_kwargs["password"])
+    completed = subprocess.run(
+        [
+            "psql",
+            "-v",
+            "ON_ERROR_STOP=1",
+            "-X",
+            "-q",
+            "-h",
+            str(admin_kwargs["host"]),
+            "-p",
+            str(admin_kwargs["port"]),
+            "-U",
+            str(admin_kwargs["user"]),
+            "-d",
+            str(admin_kwargs["dbname"]),
+            "-f",
+            str(path),
+        ],
+        check=False,
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    if completed.returncode != 0:
+        raise RuntimeError(
+            f"psql failed on {path.name}\n{completed.stdout}\n{completed.stderr}"
+        )
+
+
 def _apply_migrations(admin_kwargs: dict[str, object]) -> None:
-    """用 psql 按文件执行，避免驱动把 format() 的 %I 当成占位符。"""
+    """先应用 PR #7 的 V1，再按版本应用本 PR 的迁移。"""
+    from rls_static_check import foundation_sql
+
     files = sorted(MIGRATION_DIR.glob("V*.sql"))
     if not files:
         raise RuntimeError(f"no migrations in {MIGRATION_DIR}")
-    env = os.environ.copy()
-    env["PGPASSWORD"] = str(admin_kwargs["password"])
-    for path in files:
-        completed = subprocess.run(
-            [
-                "psql",
-                "-v",
-                "ON_ERROR_STOP=1",
-                "-X",
-                "-q",
-                "-h",
-                str(admin_kwargs["host"]),
-                "-p",
-                str(admin_kwargs["port"]),
-                "-U",
-                str(admin_kwargs["user"]),
-                "-d",
-                str(admin_kwargs["dbname"]),
-                "-f",
-                str(path),
-            ],
-            check=False,
-            env=env,
-            capture_output=True,
-            text=True,
-        )
-        if completed.returncode != 0:
-            raise RuntimeError(
-                f"psql failed on {path.name}\n{completed.stdout}\n{completed.stderr}"
-            )
+    foundation = Path("/tmp/V1__tenant_org_user.sql")
+    foundation.write_text(foundation_sql(), encoding="utf-8")
+    for path in (foundation, *files):
+        _psql_file(admin_kwargs, path)
 
 
 def _drop_roles(conn: psycopg.Connection) -> None:
-    for role in list(LOGIN_ROLES.values()) + list(GROUP_ROLES):
+    for role in list(LOGIN_ROLES.values()) + list(GROUP_ROLES) + list(FOUNDATION_ROLES):
         conn.execute(sql.SQL("DROP ROLE IF EXISTS {}").format(sql.Identifier(role)))
 
 
@@ -102,6 +112,10 @@ def db() -> Iterator[dict[str, str]]:
     admin = psycopg.connect(**_admin_kwargs(TEST_DB))
     passwords = {name: secrets.token_urlsafe(24) for name in LOGIN_ROLES}
     try:
+        admin.execute("CREATE ROLE app_owner NOLOGIN NOBYPASSRLS NOINHERIT")
+        admin.execute("CREATE ROLE auth_definer NOLOGIN BYPASSRLS NOINHERIT")
+        admin.execute("CREATE ROLE app_rw NOLOGIN NOSUPERUSER NOBYPASSRLS NOINHERIT")
+        admin.commit()
         _apply_migrations(_admin_kwargs(TEST_DB))
         for key, role in LOGIN_ROLES.items():
             admin.execute(
@@ -119,12 +133,12 @@ def db() -> Iterator[dict[str, str]]:
         )
         admin.execute(
             """
-            INSERT INTO biz.tenant (id, name, status) VALUES
-                (101, 'tenant-a', 1),
-                (102, 'tenant-b', 1);
-            INSERT INTO biz.task (tenant_id, id, title, status) VALUES
-                (101, 1, 'task-a', 'TODO'),
-                (102, 2, 'task-b', 'TODO');
+            INSERT INTO biz.tenant (id, tenant_id, code, name, status) VALUES
+                (101, 101, 'tenant-a', 'tenant-a', 1),
+                (102, 102, 'tenant-b', 'tenant-b', 1);
+            INSERT INTO biz.org_dept (tenant_id, id, name) VALUES
+                (101, 1, 'dept-a'),
+                (102, 2, 'dept-b');
             """
         )
         admin.commit()

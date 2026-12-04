@@ -14,7 +14,7 @@ from helpers import connect_as, set_tenant
 GENESIS = "0" * 64
 
 
-def _append(conn, tenant_id: int, action: str, **fields):
+def _append(conn, tenant_id: int, row_id: int, action: str, **fields):
     set_tenant(conn, tenant_id)
     return conn.execute(
         """
@@ -23,6 +23,7 @@ def _append(conn, tenant_id: int, action: str, **fields):
                confirmed_by, data_scope, user_agent
         FROM audit.append_audit_log(
             p_tenant_id => %(tenant_id)s,
+            p_id => %(row_id)s,
             p_action => %(action)s,
             p_actor_user_id => %(actor_user_id)s,
             p_agent_id => %(agent_id)s,
@@ -40,12 +41,13 @@ def _append(conn, tenant_id: int, action: str, **fields):
         """,
         {
             "tenant_id": tenant_id,
+            "row_id": row_id,
             "action": action,
             "actor_user_id": fields.get("actor_user_id", 7),
             "agent_id": fields.get("agent_id", "ai-assistant"),
             "resource_type": fields.get("resource_type", "task"),
             "resource_id": fields.get("resource_id", "55"),
-            "result": fields.get("result", "OK"),
+            "result": fields.get("result", "SUCCESS"),
             "detail": fields.get("detail", '{"field":"status"}'),
             "ip": fields.get("ip", "127.0.0.1"),
             "trace_id": fields.get("trace_id", "trace-1"),
@@ -94,6 +96,7 @@ def test_sec04_append_stores_actor_delegate_and_confirmation(db):
             row = _append(
                 conn,
                 401,
+                1,
                 "task.update",
                 actor_user_id=11,
                 agent_id="ai-assistant",
@@ -101,7 +104,7 @@ def test_sec04_append_stores_actor_delegate_and_confirmation(db):
                 data_scope="DEPT_AND_SUB",
                 trace_id="trace-401",
                 request_id="req-401",
-                result="OK",
+                result="SUCCESS",
             )
             assert row["actor_user_id"] == 11
             assert row["agent_id"] == "ai-assistant"
@@ -109,7 +112,7 @@ def test_sec04_append_stores_actor_delegate_and_confirmation(db):
             assert row["data_scope"] == "DEPT_AND_SUB"
             assert row["trace_id"] == "trace-401"
             assert row["request_id"] == "req-401"
-            assert row["result"] == "OK"
+            assert row["result"] == "SUCCESS"
             assert row["prev_hash"] == GENESIS
             assert len(row["hash"]) == 64
 
@@ -117,16 +120,16 @@ def test_sec04_append_stores_actor_delegate_and_confirmation(db):
 def test_sec32_direct_insert_and_function_share_one_chain(db):
     with connect_as(db, "app_dsn") as conn:
         with conn.transaction(force_rollback=True):
-            first = _append(conn, 402, "task.create", agent_id=None)
+            first = _append(conn, 402, 1, "task.create", agent_id=None)
             set_tenant(conn, 402)
             second = conn.execute(
                 """
-                INSERT INTO audit.audit_log (tenant_id, action, actor_user_id, result)
-                VALUES (402, 'task.assign', 11, 'OK')
+                INSERT INTO audit.audit_log (tenant_id, id, action, actor_user_id, result)
+                VALUES (402, 2, 'task.assign', 11, 'SUCCESS')
                 RETURNING id, prev_hash, hash
                 """
             ).fetchone()
-            third = _append(conn, 402, "task.close")
+            third = _append(conn, 402, 3, "task.close")
             assert first["prev_hash"] == GENESIS
             assert second["prev_hash"] == first["hash"]
             assert third["prev_hash"] == second["hash"]
@@ -137,13 +140,15 @@ def test_sec32_direct_insert_and_function_share_one_chain(db):
             admin.execute("SET LOCAL app.tenant_id = '403'")
             admin.execute(
                 """
-                SELECT audit.append_audit_log(p_tenant_id => 403, p_action => 'task.create', p_result => 'OK')
+                SELECT audit.append_audit_log(
+                    p_tenant_id => 403, p_id => 1, p_action => 'task.create', p_result => 'SUCCESS'
+                )
                 """
             )
             admin.execute(
                 """
-                INSERT INTO audit.audit_log (tenant_id, action, result)
-                VALUES (403, 'task.assign', 'OK')
+                INSERT INTO audit.audit_log (tenant_id, id, action, result)
+                VALUES (403, 2, 'task.assign', 'SUCCESS')
                 """
             )
             result = admin.execute(
@@ -204,7 +209,7 @@ def test_sec32_owner_and_superuser_cannot_mutate_without_disabling_trigger(db, d
             set_tenant(conn, 406)
             if "TRUNCATE" not in statement:
                 conn.execute(
-                    "INSERT INTO audit.audit_log (tenant_id, action, result) VALUES (406, 'seed', 'OK')"
+                    "INSERT INTO audit.audit_log (tenant_id, id, action, result) VALUES (406, 1, 'seed', 'SUCCESS')"
                 )
             with pytest.raises(psycopg.Error) as exc:
                 conn.execute(statement)
@@ -222,11 +227,15 @@ def test_sec32_app_cannot_disable_audit_trigger(db):
 def test_sec32_hash_chain_detects_tamper_and_gap(db):
     with connect_as(db, "admin_dsn") as admin:
         with admin.transaction(force_rollback=True):
-            for action in ("one", "two", "three"):
+            for row_id, action in enumerate(("one", "two", "three"), start=1):
                 admin.execute("SET LOCAL app.tenant_id = '407'")
                 admin.execute(
-                    "SELECT audit.append_audit_log(p_tenant_id => 407, p_action => %s, p_result => 'OK')",
-                    (action,),
+                    """
+                    SELECT audit.append_audit_log(
+                        p_tenant_id => 407, p_id => %s, p_action => %s, p_result => 'SUCCESS'
+                    )
+                    """,
+                    (row_id, action),
                 )
             intact = admin.execute(
                 "SELECT ok, checked_rows FROM audit.verify_hash_chain(407)"
@@ -259,9 +268,9 @@ def test_sec32_hash_chain_detects_tamper_and_gap(db):
 def test_sec32_tenant_chains_do_not_cross(db):
     with connect_as(db, "app_dsn") as conn:
         with conn.transaction(force_rollback=True):
-            first_a = _append(conn, 408, "a1")
-            first_b = _append(conn, 409, "b1")
-            second_a = _append(conn, 408, "a2")
+            first_a = _append(conn, 408, 1, "a1")
+            first_b = _append(conn, 409, 1, "b1")
+            second_a = _append(conn, 408, 2, "a2")
             assert first_a["prev_hash"] == GENESIS
             assert first_b["prev_hash"] == GENESIS
             assert second_a["prev_hash"] == first_a["hash"]
@@ -271,7 +280,7 @@ def test_sec32_tenant_chains_do_not_cross(db):
 def test_sec32_obs_can_append_but_not_select(db):
     with connect_as(db, "obs_dsn") as conn:
         with conn.transaction(force_rollback=True):
-            row = _append(conn, 410, "ops.note", agent_id=None, data_scope="ALL")
+            row = _append(conn, 410, 1, "ops.note", agent_id=None, data_scope="ALL")
             assert row["prev_hash"] == GENESIS
             with pytest.raises(psycopg.Error) as exc:
                 conn.execute("SELECT id FROM audit.audit_log")
@@ -306,8 +315,9 @@ def test_sec32_same_tenant_append_is_serialized(db):
                 """
                 SELECT audit.append_audit_log(
                     p_tenant_id => 701,
+                    p_id => 1,
                     p_action => 'lock.hold',
-                    p_result => 'OK'
+                    p_result => 'SUCCESS'
                 )
                 """
             )
@@ -333,8 +343,9 @@ def test_sec32_same_tenant_append_is_serialized(db):
                 SELECT prev_hash, hash
                 FROM audit.append_audit_log(
                     p_tenant_id => 701,
+                    p_id => 2,
                     p_action => 'lock.wait',
-                    p_result => 'OK'
+                    p_result => 'SUCCESS'
                 )
                 """
             )
@@ -409,12 +420,13 @@ def test_sec32_concurrent_appends_do_not_fork(db):
                         """
                         SELECT audit.append_audit_log(
                             p_tenant_id => %s,
+                            p_id => %s,
                             p_action => %s,
                             p_resource_id => %s,
-                            p_result => 'OK'
+                            p_result => 'SUCCESS'
                         )
                         """,
-                        (tenant_id, f"worker-{index}", str(step)),
+                        (tenant_id, index * 1000 + step + 1, f"worker-{index}", str(step)),
                     )
         except BaseException as exc:
             errors.append(exc)
@@ -445,15 +457,14 @@ def test_sec32_concurrent_appends_do_not_fork(db):
         ).fetchall()
         head = admin.execute(
             """
-            SELECT prev_hash FROM audit.audit_log
-            WHERE tenant_id = %s
-            ORDER BY id
-            LIMIT 1
+            SELECT count(*) AS n
+            FROM audit.audit_log
+            WHERE tenant_id = %s AND prev_hash = %s
             """,
-            (tenant_id,),
+            (tenant_id, GENESIS),
         ).fetchone()
     assert verified["ok"] is True
     assert verified["checked_rows"] == writers * per_writer
     assert verified["reason"] is None
     assert dupes == []
-    assert head["prev_hash"] == GENESIS
+    assert head["n"] == 1

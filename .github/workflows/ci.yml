@@ -97,7 +97,7 @@ jobs:
     timeout-minutes: 20
     services:
       postgres:
-        image: postgres:16
+        image: pgvector/pgvector:pg16
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: local-demo-only
@@ -121,6 +121,9 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y postgresql-client
           python -m pip install -r backend/src/test/security_db/requirements.txt
+
+      - name: Fetch foundation migrations from PR 7
+        run: git fetch origin feat/backend-foundation
 
       - name: Run RLS and audit chain tests
         env:
