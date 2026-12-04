@@ -1,0 +1,35 @@
+:root {
+  color: #1c2430;
+  background: #f3f4f6;
+  font-family: 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  --el-color-primary: #0f6b66;
+  --el-color-primary-light-3: #3d8d89;
+  --el-color-primary-light-5: #6eaaa7;
+  --el-color-primary-light-7: #a3c9c7;
+  --el-color-primary-light-8: #bdd9d7;
+  --el-color-primary-light-9: #e7f3f2;
+  --el-color-primary-dark-2: #0c5652;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  min-width: 320px;
+}
+
+button,
+input,
+textarea {
+  font: inherit;
+}
+
+.card-ghost {
+  opacity: 0.55;
+  background: #e7f3f2;
+}
