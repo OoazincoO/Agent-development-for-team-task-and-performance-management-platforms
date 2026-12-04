@@ -1,6 +1,7 @@
 -- 任务与日报等领域事件落库表。统计服务消费 Outbox / 前端埋点后写入。
--- 不建 biz.task、biz.task_status_history、biz.task_transition、biz.outbox_event。
--- 这几张业务表由架构师的底座迁移负责，避免两套草稿各建一次。
+-- 不建 biz.task、biz.task_transition、biz.task_due_change、biz.outbox_event、biz.task_dependency。
+-- 历史表和改期表由架构师放在 backend/src/main/resources/db/migration 的 V1–V99。
+-- 统计 SQL 引用 biz.task_transition（待验收码 PENDING_ACCEPT）和 biz.task_due_change。
 -- 依据：docs/observability/效能度量与可观测性设计.md §2.1、§2.3。
 
 CREATE SCHEMA IF NOT EXISTS obs;
@@ -77,7 +78,7 @@ CREATE TABLE obs.biz_event (
     props           JSONB        NOT NULL DEFAULT '{}'::jsonb,
     PRIMARY KEY (tenant_id, event_id, occurred_at),
     CONSTRAINT chk_biz_event_source CHECK (source IN ('OUTBOX', 'FRONTEND', 'JOB')),
-    -- task.blocked_changed 是本草案补的事件名，设计文档的举例里没有单独列出。见 task-state-machine.md。
+    -- task.blocked_changed 已定。依赖任务以后在 biz.task_dependency，本表不建。
     CONSTRAINT chk_biz_event_type CHECK (event_type IN (
         'task.created',
         'task.status_changed',

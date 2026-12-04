@@ -203,7 +203,7 @@ COMMENT ON COLUMN obs.llm_usage.actual_model IS
 COMMENT ON COLUMN obs.llm_usage.repair_retries IS
     'Schema 修复和业务规则修复合计，所有功能上限 1 次。';
 COMMENT ON COLUMN obs.llm_usage.degrade_reason IS
-    '降级原因。为空表示没有降级。不另设 mode 字段。';
+    '降级原因。为空表示没有降级。不另设 mode 字段。CHECK 只用设计 §2.4 的十个码。PR #6 网关没有写出 PRIMARY_ERROR、PRIMARY_TIMEOUT、LATENCY。';
 COMMENT ON COLUMN obs.llm_usage.is_replay IS '由 call_mode = REPLAY 生成。回放不计费，不进线上指标。';
 COMMENT ON COLUMN obs.llm_usage.input_hash IS '规范化输入的 SHA-256。不存提示词原文。';
 

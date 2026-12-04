@@ -134,7 +134,7 @@ SDK 用 `parentbased_always_on`。尾部采样在 Collector 里做，`spanmetric
 
 安全分级里，绩效类数据禁止进日志和链路。下面这些既不要写成 span 属性，也不要打进日志：
 
-- API Key 的任何部分：明文、末 4 位、指纹、哈希、片段
+- API Key 的明文、密文、指纹。审计可以另记末 4 位，用来辨认是哪一把；末 4 位也不进链路、日志、指标和观测表
 - `Authorization`、访问令牌、刷新令牌、委托令牌、密码
 - 提示词原文、模型输出原文、工具参数明文、检索到的正文
 - 绩效数字和个人明细：个人完成率、延期率、饱和度、主管点评、日报里的问题
@@ -144,7 +144,7 @@ SDK 用 `parentbased_always_on`。尾部采样在 Collector 里做，`spanmetric
 
 `user_id` 可以出现在链路属性和日志字段里，但不能做 Prometheus 标签，也不能做 Loki 索引标签。
 
-界面上 Key 只显示末 4 位。可观测性设计写明：Key 的任何部分都不进日志、链路和审计 detail。安全设计 §12 的审计行写了“只记 Key 末 4 位”。观测表这次不存末 4 位。审计里留不留末 4 位，需要安全确认。
+Key 的口径已经定了：审计可以记末 4 位，用来辨认是哪一把。明文、密文和指纹不进日志，也不进审计。链路、指标和 `obs` 表不存 Key 的任何部分，只用 `credential_id`。
 
 ## 7. 保留期（当前单机）
 
@@ -225,8 +225,9 @@ function postEvent(event) {
 
 1. Prometheus 标签继续用小写 `chat` / `reasoner`，span 用「对话模型」/「推理模型」，库里用 `CHAT` / `REASONER`。三套都来自现有文档，需要 AI 工程师确认实现时按这张对照表，而不是再引入具体型号。
 2. `llmgw_requests_total` 的 `actual_model` 标签是否保留。设计 §4.2 有这一个标签。span 上不写具体型号。
-3. 一次 trace 多次网关调用时，A17 以网关每一行计算，还是以 trace 上“是否出现过降级”计算。
-4. `degrade_reason` 的 CHECK 用的是可观测性设计 §2.4 的十个码。AI 工程设计的响应头里还有 `PRIMARY_ERROR`、`PRIMARY_TIMEOUT`、`LATENCY`。若网关会写出这三个，需要先改 CHECK。
-5. 检索模式 CHECK 用的是 `vector`、`fulltext`、`hybrid`、`rerank`。AI 工程设计还有 `FTS_ONLY`，若要落库，需要加进 CHECK。
-6. 审计 detail 是否保存 Key 末 4 位。观测表和链路不保存。
-7. 单机 15 天热数据和设计里 Tempo 14 天、库内链路 180 天怎么衔接。磁盘到位前，全量链路按第 7 节先不恢复。
+3. 一次 trace 多次网关调用时，A17 以网关每一行计算，还是以 trace 上“是否出现过降级”计算。当前视图 `obs.v_llm_real_model_call` 按行算。
+4. `degrade_reason` 要不要加上 `PRIMARY_ERROR`、`PRIMARY_TIMEOUT`、`LATENCY`。CHECK 仍是可观测性设计 §2.4 的十个码。PR #6 的网关代码（`DegradationChain`、`RoutePlan`、`UpstreamCallException`）写出的是 `RETRY_EXHAUSTED`、`FAST_MODEL`、`BACKUP_MODEL`、`UPSTREAM_AUTH`、`UPSTREAM_BALANCE`、`KEY_REVOKED`，没有那三个码，所以这次不加进 CHECK。
+5. 检索模式要不要加上 `FTS_ONLY`。CHECK 仍是 `vector`、`fulltext`、`hybrid`、`rerank`。PR #6 的网关没有检索降级，也没有写出 `FTS_ONLY`（Embedding 在该 PR 里延后），所以这次不加。
+6. 单机 15 天热数据和设计里 Tempo 14 天、库内链路 180 天怎么衔接。磁盘到位前，全量链路按第 7 节先不恢复。
+
+已定：审计可以记 Key 末 4 位。明文、密文、指纹不进日志和审计。链路、指标和观测表只用 `credential_id`。

@@ -18,7 +18,7 @@ CREATE TABLE obs.work_calendar (
 COMMENT ON TABLE obs.work_calendar IS
     '租户工作日历。第 1 周由超管手动维护。可从 obs.cn_workday_calendar 复制后再改本公司安排，本公司调整不影响峰谷计价。';
 COMMENT ON COLUMN obs.work_calendar.work_hours IS
-    '当日标准工时，默认 8。B5 饱和度的分母用这个数。B4 的工作时长窗口在设计里写成 09:00–18:00，两处还没对齐，见 task-state-machine.md。';
+    '当日标准工时，默认 8。B4 工作时长按 09:00–18:00 切段，满窗记 8 小时，午休不再另扣。B5 分母用这个数。';
 COMMENT ON COLUMN obs.work_calendar.note IS '短备注，例如调休。不放个人请假原因。';
 
 SELECT obs.apply_tenant_rls('obs.work_calendar');
@@ -111,7 +111,7 @@ CREATE TABLE obs.metric_daily_dept (
 COMMENT ON TABLE obs.metric_daily_dept IS
     '部门日汇总。跨部门人数小于 3 的部门在查询层并入“其他”，本表仍按真实部门存。';
 COMMENT ON COLUMN obs.metric_daily_dept.dwell_hours IS
-    '各状态当日工作小时。键用状态码。技术设计写 PENDING_ACCEPT，可观测性示例 SQL 写 IN_REVIEW，统一前不要混用。值是小时，不是百分比。';
+    '各状态当日工作小时。键只用 TODO、IN_PROGRESS、PENDING_ACCEPT、DONE、CLOSED。不用 IN_REVIEW。值是小时，不是百分比。';
 COMMENT ON COLUMN obs.metric_daily_dept.headcount IS '当日在岗人数，不把多日人数相加。';
 
 CREATE INDEX idx_mdd_dept ON obs.metric_daily_dept (tenant_id, dept_id, stat_date);

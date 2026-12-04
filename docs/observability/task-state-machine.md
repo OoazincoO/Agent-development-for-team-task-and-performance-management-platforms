@@ -2,21 +2,23 @@
 
 这份说明给业务服务和统计作业对齐用。状态和谁可以点按钮，以 PRD 3.2.2、技术设计文档 6.1 为准。指标怎么从这些迁移取数，以《效能度量与可观测性设计》第 1 章和第 2.3 节为准。本文不改那份设计的正文。
 
-业务表（`biz.task`、状态历史、Outbox）由架构师在 `backend/` 里建。这里只约定：每次合法迁移要写出什么事件，统计服务再把它落进 `obs.biz_event`。表结构见 `db/migration-drafts/V100__task_state_events.sql`。
+业务表由架构师在底座迁移里建，目录是 `backend/src/main/resources/db/migration`，版本 V1 到 V99。这里只约定每次合法迁移要写出什么事件，统计服务再把它落进 `obs.biz_event`。事件表见 `db/migration-drafts/V100__task_state_events.sql`。
+
+已定（架构师，以技术设计为准）：待验收码只用 `PENDING_ACCEPT`。统计 SQL 不再使用 `IN_REVIEW`。`DONE` 是成功终态，没有「已完成 → 已关闭」。`CLOSED` 只能从待开始、进行中、待验收进入，并且必须带 `close_reason`。判断一张任务是否曾经完成，用 `completed_at`，不靠关到 `CLOSED`。
 
 ## 1. 状态
 
 主状态五段：待开始、进行中、待验收、已完成、已关闭。
 
-| 中文 | 技术设计文档中的码 | 可观测性设计 SQL 示例里的码 | 说明 |
-|---|---|---|---|
-| 待开始 | `TODO` | `TODO` | 创建后的初始状态 |
-| 进行中 | `IN_PROGRESS` | `IN_PROGRESS` | 负责人已开始 |
-| 待验收 | `PENDING_ACCEPT` | `IN_REVIEW` | 两边用了不同的英文码，见文末 |
-| 已完成 | `DONE` | `DONE` | 验收通过。`completed_at` 有值即视为完成 |
-| 已关闭 | `CLOSED` | `CLOSED` | 作废、放弃，或已完成后的归档 |
+| 中文 | 状态码 | 说明 |
+|---|---|---|
+| 待开始 | `TODO` | 创建后的初始状态 |
+| 进行中 | `IN_PROGRESS` | 负责人已开始 |
+| 待验收 | `PENDING_ACCEPT` | 唯一用这个码。不用 `IN_REVIEW` |
+| 已完成 | `DONE` | 验收通过后的成功终态。仍可重新打开回到进行中 |
+| 已关闭 | `CLOSED` | 只从未完成状态进入。必须带 `close_reason` |
 
-下面若没有特别说明，事件里的状态码先按技术设计文档写。可观测性设计 §2.7 的示例 SQL 把待验收写成 `IN_REVIEW`，统计 SQL 要和业务服务用同一个码。
+完成类指标过滤旧数据和当前数据都用 `completed_at IS NOT NULL`。重新打开会清空 `completed_at`。
 
 阻塞不是状态。PRD 3.2.2 和技术设计 6.1 都把它定义成任务上的标记：`blocked` 加上阻塞原因。设置或取消阻塞不改变主状态。
 
@@ -32,15 +34,14 @@ stateDiagram-v2
   待验收 --> 已完成: 验收通过
   待验收 --> 进行中: 驳回
   已完成 --> 进行中: 重新打开
-  已完成 --> 已关闭: 归档
   待开始 --> 已关闭: 关闭
   进行中 --> 已关闭: 关闭
   待验收 --> 已关闭: 关闭
 ```
 
-已完成到已关闭这根线，可观测性设计把“已完成 → 已关闭”写成正常归档，归档后仍算完成。技术设计文档 6.1 的图没有这根线，PRD 的关闭行写的是“任意未完成状态”。图上先保留归档，等架构师确认能不能走。
+`DONE` 没有指向 `CLOSED` 的线。已完成的任务要看 `completed_at`。从已完成直接关闭是非法迁移。
 
-非法迁移直接拒绝，事务回滚，不写历史，也不写出事件。包括：跳过待验收直接完成、从已关闭再打开、负责人验收自己的任务、驳回或关闭时不填原因、父任务还有未完成的子任务就提交验收。乐观锁冲突同样回滚。非法迁移和版本冲突按技术设计返回 409。员工验收自己的任务返回 403。
+非法迁移直接拒绝，事务回滚，不写历史，也不写出事件。包括：已完成再到已关闭、跳过待验收直接完成、从已关闭再打开、负责人验收自己的任务、驳回或关闭时不填原因、父任务还有未完成的子任务就提交验收。乐观锁冲突同样回滚。非法迁移和版本冲突按技术设计返回 409。员工验收自己的任务返回 403。
 
 看板拖拽和按钮走同一个入口：`TaskStateMachine.transit`。写接口带 `Idempotency-Key`，Redis 记 24 小时。
 
@@ -58,9 +59,8 @@ AI 不直接改状态。用户确认草稿之后，AI 服务用写权限的委�
 | 待验收 → 已完成 | `accept` | 创建人或部门主管 | 负责人不能验收自己的任务；创建人就是负责人时由主管验收 | `accepted_submitted_at` = 这次被通过的 `last_submitted_at`，并写 `completed_at` |
 | 待验收 → 进行中 | `reject` | 创建人或部门主管 | 驳回原因必填 | 不改 `completed_at` |
 | 已完成 → 进行中 | `reopen` | 创建人或部门主管 | 原因必填 | 清空 `completed_at` 和 `accepted_submitted_at`，`rework_count` 加 1。`first_in_progress_at` 保留第一次的值 |
-| 待开始 / 进行中 / 待验收 → 已关闭 | `close` | 部门主管或超管 | `close_reason` 必填 | `closed_at`。未完成就关闭的，`completed_at` 仍为空 |
-| 已完成 → 已关闭 | `close` | 待架构师确认 | 归档 | `closed_at`。`completed_at` 保留，仍算完成 |
-| 设置或取消阻塞 | 不叫状态迁移 | 负责人或主管 | 阻塞原因必填。PRD 还要求依赖项 | 只改 `blocked`。主状态不动 |
+| 待开始 / 进行中 / 待验收 → 已关闭 | `close` | 部门主管或超管 | `close_reason` 必填。不能从已完成关闭 | `closed_at`。`completed_at` 仍为空 |
+| 设置或取消阻塞 | 不叫状态迁移 | 负责人或主管 | 阻塞原因必填。依赖任务以后记在 `biz.task_dependency` | 只改 `blocked`。主状态不动。事件名 `task.blocked_changed` |
 
 截止日变更也不是状态迁移。负责人申请，主管审批；主管自己改，直接生效并留痕。只有 `reason_type = REQUIREMENT_CHANGE` 且主管审批通过，才重置 `baseline_due_date`。员工申请的延后只改 `due_date`。
 
@@ -68,7 +68,21 @@ AI 不直接改状态。用户确认草稿之后，AI 服务用写权限的委�
 
 业务服务在同一个事务里写三样东西：任务当前状态、状态历史、Outbox。事务提交之后，Relay 把 Outbox 投到 RabbitMQ。统计服务消费后写入 `obs.biz_event`。三样有一件失败就全部回滚。
 
-历史表的名字和列还没完全对齐：可观测性设计叫 `biz.task_status_history`，技术设计叫 `biz.task_transition`。度量至少要能从历史里读到 `from_status`、`to_status`、`changed_at`、`operator_id`、`acting_agent`（或 `agent_id`）、`assignee_id`、`dept_id`、`close_reason`、`trace_id`。驳回、重新打开、关闭的原因长文本留在历史表，不进事件 `props`。
+历史表用 `biz.task_transition`，改期表用 `biz.task_due_change`。两张表都由架构师在底座迁移里建，本草案不重建。度量读取时，迁移行要有变更当时的 `assignee_id`、`dept_id` 快照；关闭行要有 `close_reason`。改期行要有 `resets_baseline`。驳回、重新打开、关闭的原因长文本留在 `biz.task_transition`，不进事件 `props`。
+
+统计 SQL 引用示例（待验收提交时间，以及“是否完成”）：
+
+```sql
+SELECT MAX(h.changed_at) AS last_submit_at
+FROM biz.task_transition h
+WHERE h.tenant_id = :tenant
+  AND h.task_id = :task
+  AND h.to_status = 'PENDING_ACCEPT';
+
+-- 完成看 completed_at。DONE 不会再关到 CLOSED。
+-- WHERE t.completed_at IS NOT NULL
+--   AND t.is_leaf = true
+```
 
 ### 4.1 Outbox 行
 
@@ -86,7 +100,7 @@ AI 不直接改状态。用户确认草稿之后，AI 服务用写权限的委�
 | `traceparent` | 当前链路的 W3C `traceparent`，没有则空 |
 | `created_at` | 写入时间 |
 
-交换机的名字两份文档不一样：技术设计 7.1 写 `biz.events`，可观测性设计 8.3 写 `tpm.events`。路由键用两边都出现的事件名，例如 `task.status_changed`。消费失败 3 次进 `metrics.events.dlq`。
+交换机用 `biz.events`（topic）。不使用 `tpm.events`。路由键用事件名，例如 `task.status_changed`。消费失败 3 次进 `metrics.events.dlq`。
 
 ### 4.2 `obs.biz_event` 行
 
@@ -121,12 +135,12 @@ ON CONFLICT (tenant_id, event_id, occurred_at) DO NOTHING;
 | `task.created` | `to_status`、`creator_id`、`assignee_id`、`dept_id`、`parent_id`、`is_leaf`、`priority`、`due_date`、`is_backfill`、`source`、`ai_draft_id` |
 | `task.status_changed` | `action`、`from_status`、`to_status`、`operator_id`、`acting_agent`、`ai_draft_id`、`assignee_id`、`dept_id`、`is_leaf`。第一次进入进行中再带 `first_in_progress_at`、`baseline_due_date`。每次进入待验收带 `last_submitted_at`。验收通过带 `accepted_submitted_at`、`completed_at`。重新打开带 `rework_count`，并带上“`completed_at` 与 `accepted_submitted_at` 已清空”。关闭带 `close_reason`、`closed_at` |
 | `task.deadline_changed` | `old_due_date`、`new_due_date`、`reason_type`、`changed_by`、`approved_by`、`resets_baseline` |
-| `task.blocked_changed` | `blocked`、`operator_id`、`assignee_id`、`dept_id`。这是草案补的事件名，设计文档的举例里没有单独列出 |
+| `task.blocked_changed` | `blocked`、`operator_id`、`assignee_id`、`dept_id`。事件名已定。依赖任务以后由架构师加 `biz.task_dependency`，这次不放依赖正文 |
 | `task.subtask.created_manually` | 手工补做子任务时使用，给人工介入率对照。带 `parent_id`、`source=MANUAL` |
 | `report.submitted` | `report_date`、`submitted_at`、`source`、`hours_total`。不放日报正文 |
 | `report.reviewed` | `reviewed_at`、`reviewer_id` |
 
-`reason_type` 先按可观测性设计的四个码：`REQUIREMENT_CHANGE`、`DEPENDENCY_BLOCKED`、`UNDERESTIMATED`、`OTHER`。技术设计写的是 `REQUIREMENT_CHANGE`、`DELAY`、`OTHER`。
+`reason_type` 只用这五个码：`REQUIREMENT_CHANGE`、`DELAY`、`DEPENDENCY_BLOCKED`、`UNDERESTIMATED`、`OTHER`。只有 `REQUIREMENT_CHANGE` 且主管审批通过才把 `resets_baseline` 写成 true。`DELAY` 是员工申请的延后，只改 `due_date`。
 
 前端埋点（`ui.ai_result_rendered`、`ui.simplified_mode_shown` 等）也进这张表，`source = FRONTEND`，同样不放提示词和绩效数字。
 
@@ -134,13 +148,13 @@ ON CONFLICT (tenant_id, event_id, occurred_at) DO NOTHING;
 
 ## 5. 十项业务指标依赖哪些事件
 
-十项是设计文档 §1.2 的 B1 到 B10。阻塞时长不在这十项里，放在第 6 节。
+十项是设计文档 §1.2 的 B1 到 B10。阻塞时长不单列成指标。
 
 共同规则：
 
 - 软删除（`deleted = true`）全部剔除。
 - 作废关闭不进完成率、延期率的分母。`ABANDONED` 进分母。
-- 到期类指标只统计叶子任务（`is_leaf = true`）。无截止日的任务不进到期类指标。
+- 到期类指标和 B2 按时完成率都只统计叶子任务（`is_leaf = true`）。无截止日的任务不进这些指标。
 - 考核口径用 `baseline_due_date`，运营口径用 `due_date`。两套都算。
 - 完成类按 `completed_at` 归到周期，到期类按截止日归到周期。周是周一 00:00 到周日 24:00，月是自然月。
 - 人的归属取事件发生时的 `assignee_id`、`dept_id`，调岗不改历史。
@@ -153,7 +167,7 @@ ON CONFLICT (tenant_id, event_id, occurred_at) DO NOTHING;
 依赖 `task.created`、`task.status_changed`、`task.deadline_changed`。分母还要能看出叶子、补录、作废。
 
 - 起点：没有单独的“开始计时”。分母是截止日落在周期内的有效叶子任务。
-- 终点：`completed_at` 有值，并且不晚于统计时点。已完成再归档，仍然算完成。
+- 终点：`completed_at` 有值，并且不晚于统计时点。已完成不会再关到已关闭。作废关闭没有 `completed_at`，不进分子。
 - 重新打开会清空 `completed_at`，以最后一次验收通过为准，并计一次返工。
 - 补录（`is_backfill`）不进这指标。考核 / 运营两套截止日各算一次。
 
@@ -166,7 +180,7 @@ ON CONFLICT (tenant_id, event_id, occurred_at) DO NOTHING;
 - 起点是“最终验收通过的那次提交待验收”，也就是 `PENDING_ACCEPT → DONE` 时复制过去的 `last_submitted_at`。
 - 重新打开后再次验收，用新的 `accepted_submitted_at`，并计一次返工。
 - `is_backfill = true` 不进这指标。
-- 设计公式写的是“周期内完成且有截止日”，没有写“只计叶子”。到期类才强制叶子。父任务如果也能完成，B2 要不要排除父任务，需要产品确认。
+- 和到期类一样，只计叶子任务。父任务不进分子和分母。
 
 ### B3 延期率，以及 B3a 当前逾期在途数
 
@@ -229,7 +243,7 @@ ON CONFLICT (tenant_id, event_id, occurred_at) DO NOTHING;
 
 ### B8 吞吐量
 
-依赖验收通过那次 `task.status_changed`（写出 `completed_at`）。周期内 `completed_at` 落在周期里的有效任务数。可以按优先级加权：P0 = 3，P1 = 2，P2 = 1。设计没有给 P3 权重，P3 先不加权，等产品补。只做同一团队前后对比。
+依赖验收通过那次 `task.status_changed`（写出 `completed_at`）。周期内 `completed_at` 落在周期里的有效任务数。加权：P0 = 3，P1 = 2，P2 = 1，这三项是设计文档里的；P3 = 1，是这次定的。设计文档没有写出的其他优先级不加权，等产品补，不自行赋值。只做同一团队前后对比。
 
 ### B9 在制品 WIP
 
@@ -239,16 +253,9 @@ ON CONFLICT (tenant_id, event_id, occurred_at) DO NOTHING;
 
 依赖 `task.deadline_changed`。分子是周期内发生过截止日后移的有效任务。分母是周期内到期的有效叶子任务。截止日提前的不计。`reason_type = REQUIREMENT_CHANGE` 且 `resets_baseline = true` 的单列，不和普通后移混成一个数。
 
-## 6. 阻塞时长
+## 6. 阻塞
 
-阻塞时长不是 B1 到 B10 里的一项。风险规则里有“阻塞超过 2 个工作日”，那是预警候选，不是汇总指标。
-
-要算某一次阻塞停了多久，用 `task.blocked_changed`：
-
-- 起点：`blocked = true` 的 `occurred_at`。
-- 终点：下一次 `blocked = false`，或者任务进入已完成、已关闭，哪个先到用哪个。
-- 时长按第 7 节的工作时段累加，和状态停留同一套切法。
-- 阻塞原因和依赖项的长文本留在业务表。PRD 要求依赖项，技术设计的任务表目前只有 `blocked` 和 `blocked_reason`，没有依赖任务 ID。事件里先不放这段文字。
+阻塞时长不单列指标。设置或取消阻塞写 `task.blocked_changed`，`props` 里有 `blocked` 和当时的负责人、部门。阻塞原因长文本留在业务表。依赖任务以后由架构师在任务模块加 `biz.task_dependency`，本草案不建这张表，事件里也不放依赖正文。风险规则里的“阻塞超过 2 个工作日”仍是预警候选，不是 B1 到 B10。
 
 ## 7. 工作日历和请假
 
@@ -265,31 +272,39 @@ ON CONFLICT (tenant_id, event_id, occurred_at) DO NOTHING;
 
 租户日历可以先从全国日历复制，再改本公司的安排。改租户日历不影响计价。全国日历缺某一天时，峰谷规则匹配不到，计价按设计落到 `PEAK`，并打点 `llmgw_price_band_unmatched_total`。
 
-工作时长的切法：
-
-- 自然时长 = 终点 − 起点，单位小时。
-- 工作时长 = 把区间按 `Asia/Shanghai` 切到每一天，只保留 `is_workday = true` 的日期，再只保留当天 09:00–18:00 和这段区间的交集。
-- 日历里没有这一天：这一天不计入工作时长。先不要标成 `data_quality = PARTIAL`，那个标记设计里只用于状态历史缺失。
-
-这里有一个数还没对齐：B4 写的工作窗口是 09:00–18:00，`work_calendar.work_hours` 的默认值是 8，B5 的分母用“工作日数 × 8 小时”。09:00 到 18:00 的跨度是 9 个小时。设计没有写午休。草案不自行扣掉 1 小时。B4 按 09:00–18:00 切，B5 按 `work_hours` 做分母，两套先分开，等产品确认是不是同一套工时。
+自然时长 = 终点 − 起点，单位小时。日历里没有这一天时，这一天不计入工作时长。`data_quality = PARTIAL` 只用于状态历史缺失，不用于日历缺天。
 
 请假：
 
 - B5 分母减去 `leave_record.hours`。MVP 没有请假模块，这项取 0，报告里注明。
 - B6：整天请假的人日不计入应提交。
-- B4、B4a、B4b 和阻塞时长不扣个人请假。设计没有写这项扣除。
+- B4、B4a、B4b 不扣个人请假。设计没有写这项扣除。阻塞时长不单列，也就没有单独的请假扣除。
 
-## 8. 需要架构师或产品确认的点
+工作时长已定，B4、B4a、B4b 用同一套：
 
-1. 待验收的英文码用 `PENDING_ACCEPT` 还是 `IN_REVIEW`。业务服务和 §2.7 的统计 SQL 必须同一个。
-2. 已完成之后能不能归档到已关闭。技术设计的图没有这根线。
-3. 状态历史表用 `task_status_history` 还是 `task_transition`，以及是否带 `assignee_id`、`dept_id`、`close_reason`。
-4. 截止日 `reason_type` 用哪一套枚举。度量需要分出“需求变更并重置基线”和“普通后移”。
-5. RabbitMQ 交换机叫 `biz.events` 还是 `tpm.events`。
-6. 阻塞事件是否就叫 `task.blocked_changed`。依赖项落在哪一列。
-7. 创建时是否只发 `task.created`。
-8. B2 是否和到期类一样只计叶子任务。
-9. 日报 `RETURNED` 之后未再提交，是否不算已提交。
-10. 工作窗口 09:00–18:00 和默认 8 小时是否要合成同一套规则。
-11. 第 1 周之后，工作日历和请假是否仍由超管手动维护。PRD 第 8 章还开着。
-12. 吞吐量对 P3 是否加权。设计只写了 P0、P1、P2。
+- 只在 `is_workday = true` 的日期上计算，时区 `Asia/Shanghai`。
+- 切段窗口是当天 09:00–18:00。
+- 日工时是 `work_calendar.work_hours`，默认 8。窗口盖满 09:00–18:00 的那一天记 8 小时。
+- 只盖住窗口的一部分时，按这段时钟时间占整个窗口的比例乘以 8 小时。
+- 午休不再另扣。不在 09:00–18:00 里面再挖掉一小时。
+- B5 的分母仍是应出勤工作日数 × 当天 `work_hours`（默认 8）− 请假工时。
+
+## 8. 已定和仍待确认
+
+已定：
+
+1. 待验收只用 `PENDING_ACCEPT`。统计 SQL 不用 `IN_REVIEW`。
+2. 没有「已完成 → 已关闭」。`DONE` 是成功终态。`CLOSED` 只能从未完成状态进入，必须带 `close_reason`。是否完成用 `completed_at`。
+3. 历史表 `biz.task_transition`，改期表 `biz.task_due_change`。迁移行带 `assignee_id`、`dept_id`，关闭带 `close_reason`，改期带 `resets_baseline`。底座迁移来建，本草案只引用。
+4. 改期原因：`REQUIREMENT_CHANGE`、`DELAY`、`DEPENDENCY_BLOCKED`、`UNDERESTIMATED`、`OTHER`。
+5. 交换机 `biz.events`。
+6. 阻塞事件 `task.blocked_changed`。依赖表以后是 `biz.task_dependency`。阻塞时长不单列指标。
+7. B2 只计叶子任务。B4 按 09:00–18:00，日工时 8 小时，午休不再扣。吞吐量 P3 = 1；P0 = 3、P1 = 2、P2 = 1 仍是设计文档里的数。
+8. 底座目录 `backend/src/main/resources/db/migration`，V1–V99 留给底座。V100–V103 等底座 PR 合入后再移入。
+
+仍待确认：
+
+1. 创建时是否只发 `task.created`，不再另发一条进入待开始的 `task.status_changed`。本文仍按只发 `task.created` 写；若两件都发，统计只把 `task.created` 当作进入待开始。
+2. 日报退回（`RETURNED`）之后没有再次提交，是否不算已提交。
+3. 第 1 周之后，工作日历和请假是否仍由超管手动维护。PRD 第 8 章还开着。第 1 周已按超管手填。
+4. 设计文档没有给出的其他优先级如何加权。P0 到 P3 已经有权重，不再新编。
