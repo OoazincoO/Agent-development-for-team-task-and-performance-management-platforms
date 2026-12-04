@@ -19,7 +19,9 @@ npm ci
 npm run dev
 ```
 
-浏览器打开终端里的地址，一般是 <http://localhost:5173>。不复制环境变量也能启动。
+浏览器打开终端里的地址，一般是 <http://localhost:5173>。`npm run dev` 会读取已提交的 `.env.development`：单租户，租户编码是 `demo`，登录页只显示邮箱和密码。请求体仍然带 `tenantCode`。
+
+当前部署是单租户。需要改回多租户输入框时，在 `.env.local` 里设置 `VITE_MULTI_TENANT=true`。`VITE_DEFAULT_TENANT_CODE` 会预填输入框，可以留空。
 
 ```bash
 cp .env.example .env.local
@@ -27,12 +29,19 @@ cp .env.example .env.local
 
 `.env.local` 只留在本机。不要写入真实口令或令牌。
 
+生产构建不会读取 `.env.development`。单租户且没有 `VITE_DEFAULT_TENANT_CODE` 时，`npm run dev`、`npm run build` 和 `npm run preview` 会直接失败，不会发出空的租户编码。本地构建示例：
+
+```bash
+VITE_MULTI_TENANT=false VITE_DEFAULT_TENANT_CODE=demo npm run build
+```
+
 | 命令                | 作用                        |
 | ------------------- | --------------------------- |
 | `npm run dev`       | 开发服务器（含 mock）       |
 | `npm run build`     | 类型检查并构建              |
 | `npm run preview`   | 预览构建结果（同样挂 mock） |
 | `npm run lint`      | ESLint                      |
+| `npm test`          | 单租户 / 多租户登录单测     |
 | `npm run typecheck` | `vue-tsc`                   |
 | `npm run format`    | Prettier                    |
 
@@ -68,7 +77,8 @@ cp .env.example .env.local
 
 和 PR #7 的认证约定一致：
 
-- `POST /api/v1/auth/login` 请求体是 `{ tenantCode, email, password, captchaId?, captchaCode?, otp? }`。
+- 登录页默认隐藏租户编码。`VITE_MULTI_TENANT=true` 时重新显示，并用 `VITE_DEFAULT_TENANT_CODE` 预填。
+- `POST /api/v1/auth/login` 请求体仍是 `{ tenantCode, email, password, captchaId?, captchaCode?, otp? }`。单租户时 `tenantCode` 来自 `VITE_DEFAULT_TENANT_CODE`。
 - 响应体是 `{ accessToken, tokenType, expiresIn, user }`。`user` 字段与 `GET /api/v1/auth/me` 相同：`id`、`name`、`tenantId`、`deptId`、`status`、`roles`、`permissions`、`dataScope`、`platformAdmin`。
 - 访问令牌只放在 Pinia 内存，不写 `localStorage` / `sessionStorage`。
 - `refresh_token` 是 HttpOnly、SameSite=Strict Cookie，路径 `/api/v1/auth`。本地 HTTP 不加 `Secure`，和生产 `local` profile 一样；https 才加。

@@ -3,6 +3,8 @@
 interface ImportMetaEnv {
   readonly VITE_API_BASE_URL?: string;
   readonly VITE_USE_MOCK?: string;
+  readonly VITE_MULTI_TENANT?: string;
+  readonly VITE_DEFAULT_TENANT_CODE?: string;
 }
 
 declare module '*.vue' {

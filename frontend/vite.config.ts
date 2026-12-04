@@ -1,10 +1,14 @@
 import { fileURLToPath, URL } from 'node:url';
 import vue from '@vitejs/plugin-vue';
 import { defineConfig, loadEnv } from 'vite';
+import { resolveTenantConfig } from './src/config/tenant.ts';
 import { mockApiPlugin } from './mock/plugin.ts';
 
-export default defineConfig(({ mode }) => {
+export default defineConfig(({ command, mode }) => {
   const env = loadEnv(mode, process.cwd(), '');
+  if (!process.env.VITEST && (command === 'serve' || command === 'build')) {
+    resolveTenantConfig(env);
+  }
   const useMock = env.VITE_USE_MOCK !== 'false';
   const proxyTarget = env.API_PROXY_TARGET || 'http://localhost:8080';
 

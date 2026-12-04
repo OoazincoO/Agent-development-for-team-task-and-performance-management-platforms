@@ -5,6 +5,8 @@ import { reactive, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { fetchCaptcha } from '@/api/auth';
 import { ApiError } from '@/api/errors';
+import { readTenantConfig } from '@/config/readTenantConfig';
+import type { TenantConfig } from '@/config/tenant';
 import { safeInternalPath } from '@/router/redirect';
 import { useAuthStore } from '@/stores/auth';
 
@@ -16,15 +18,27 @@ const submitting = ref(false);
 const error = ref('');
 const captchaId = ref('');
 const captchaUrl = ref('');
+
+let tenantConfig: TenantConfig | null = null;
+let configError = '';
+try {
+  tenantConfig = readTenantConfig();
+} catch (err) {
+  configError = err instanceof Error ? err.message : '租户配置无效';
+}
+
+const showTenantField = tenantConfig?.multiTenant === true;
 const form = reactive({
-  tenantCode: 'demo',
+  tenantCode: tenantConfig?.defaultTenantCode ?? '',
   email: '',
   password: '',
   captchaCode: '',
 });
 
 const rules: FormRules = {
-  tenantCode: [{ required: true, message: '请输入租户编码', trigger: 'blur' }],
+  ...(showTenantField
+    ? { tenantCode: [{ required: true, message: '请输入租户编码', trigger: 'blur' }] }
+    : {}),
   email: [
     { required: true, message: '请输入邮箱', trigger: 'blur' },
     { type: 'email', message: '邮箱格式不正确', trigger: 'blur' },
@@ -47,8 +61,15 @@ async function submit() {
   submitting.value = true;
   error.value = '';
   try {
+    const tenantCode = showTenantField
+      ? form.tenantCode.trim()
+      : (tenantConfig?.defaultTenantCode ?? '');
+    if (!tenantCode) {
+      error.value = '未配置租户编码，无法登录';
+      return;
+    }
     await auth.login({
-      tenantCode: form.tenantCode.trim(),
+      tenantCode,
       email: form.email.trim(),
       password: form.password,
       captchaId: captchaId.value || undefined,
@@ -73,24 +94,31 @@ async function submit() {
     </section>
     <section class="panel">
       <h2>登录</h2>
-      <p class="panel-lead">使用演示账号进入。这里不会连接真实后端。</p>
+      <p class="panel-lead">
+        {{
+          showTenantField
+            ? '填写租户编码、邮箱和密码。这里不会连接真实后端。'
+            : '填写邮箱和密码。租户编码由部署配置填入，这里不会连接真实后端。'
+        }}
+      </p>
       <el-alert
-        v-if="error"
+        v-if="configError || error"
         class="alert"
-        :title="error"
+        :title="configError || error"
         type="error"
         show-icon
         :closable="false"
       />
       <el-form
+        v-if="!configError"
         ref="formRef"
         :model="form"
         :rules="rules"
         label-position="top"
         @submit.prevent="submit"
       >
-        <el-form-item label="租户编码" prop="tenantCode">
-          <el-input v-model="form.tenantCode" autocomplete="organization" placeholder="demo">
+        <el-form-item v-if="showTenantField" label="租户编码" prop="tenantCode">
+          <el-input v-model="form.tenantCode" autocomplete="organization" placeholder="租户编码">
             <template #prefix>
               <el-icon><OfficeBuilding /></el-icon>
             </template>
@@ -128,7 +156,6 @@ async function submit() {
       </el-form>
       <div class="demo">
         <strong>演示账号</strong>
-        <p>租户：demo</p>
         <p>员工：employee@example.com / demo-pass</p>
         <p>主管：leader@example.com / demo-pass</p>
       </div>

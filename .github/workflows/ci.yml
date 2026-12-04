@@ -103,5 +103,11 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
 
+      - name: Test
+        run: npm test
+
       - name: Build
+        env:
+          VITE_MULTI_TENANT: "false"
+          VITE_DEFAULT_TENANT_CODE: demo
         run: npm run build
