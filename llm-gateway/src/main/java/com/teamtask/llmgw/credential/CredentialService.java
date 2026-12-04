@@ -42,6 +42,7 @@ public class CredentialService {
     }
 
     public Map<String, Object> save(Long tenantId, String baseUrl, String apiKey, long updatedBy) {
+        CredentialWriteScope.requirePlatformDefault(tenantId, null);
         PlatformTransactionManager manager = transactions.getIfAvailable();
         if (manager == null) {
             return saveInStore(tenantId, baseUrl, apiKey, updatedBy);
@@ -58,7 +59,7 @@ public class CredentialService {
                     null, Map.of("reason", result.reason()));
         }
         EncryptedSecret secret = cipher.encrypt(masterKeys.require(), masterKeys.id(), apiKey);
-        ModelCredential stored = repository.upsertActive(tenantId, BaseUrls.normalize(baseUrl), secret, updatedBy);
+        ModelCredential stored = repository.upsertActive(null, BaseUrls.normalize(baseUrl), secret, updatedBy);
         upstreamHealth.clear();
         int version = settings.bump("credential", updatedBy);
         return view(stored, version);

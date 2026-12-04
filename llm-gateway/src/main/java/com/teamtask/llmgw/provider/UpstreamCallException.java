@@ -22,6 +22,9 @@ public final class UpstreamCallException extends RuntimeException {
     }
 
     public boolean retryable() {
+        if (status != null && status >= 300 && status < 400) {
+            return false;
+        }
         return status == null || status == 429 || status == 500 || status == 503;
     }
 

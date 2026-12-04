@@ -249,17 +249,45 @@ class GatewayApiTest extends GatewayWebTest {
     }
 
     @Test
-    void tenantCredentialDoesNotFallBackToAnotherTenant() throws Exception {
+    void credentialWriteAllowsOnlyPlatformDefaultKey() throws Exception {
         mockMvc.perform(put("/admin/v1/model-settings/credential")
                         .contentType(MediaType.APPLICATION_JSON)
                         .header("X-Actor-Role", "PLATFORM_ADMIN")
                         .content("""
-                                {"tenant_id":2,"base_url":"https://api.deepseek.com","api_key":"%s","updated_by":1}
+                                {"base_url":"https://api.deepseek.com","api_key":"%s","updated_by":1}
                                 """.formatted(KEY)))
-                .andExpect(status().isOk());
-        assertThat(credentials.resolve(3L)).isEmpty();
-        assertThat(credentials.resolve(2L)).isPresent();
-        assertThat(credentialService.loadForCall(3L)).isEmpty();
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.platform_default").value(true))
+                .andExpect(jsonPath("$.tenant_id").doesNotExist());
+
+        mockMvc.perform(put("/admin/v1/model-settings/credential")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .header("X-Actor-Role", "PLATFORM_ADMIN")
+                        .content("""
+                                {"tenant_id":2,"base_url":"https://api.deepseek.com","api_key":"sk-test-not-a-real-key-wxyz","updated_by":1}
+                                """))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("CREDENTIAL_SCOPE_NOT_ALLOWED"));
+        mockMvc.perform(put("/admin/v1/model-settings/credential")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .header("X-Actor-Role", "PLATFORM_ADMIN")
+                        .content("""
+                                {"scope":"tenant:9","base_url":"https://api.deepseek.com","api_key":"sk-test-not-a-real-key-wxyz","updated_by":1}
+                                """))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("CREDENTIAL_SCOPE_NOT_ALLOWED"));
+        mockMvc.perform(put("/admin/v1/model-settings/credential?tenant_id=2")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .header("X-Actor-Role", "PLATFORM_ADMIN")
+                        .content("""
+                                {"base_url":"https://api.deepseek.com","api_key":"sk-test-not-a-real-key-wxyz","updated_by":1}
+                                """))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("CREDENTIAL_SCOPE_NOT_ALLOWED"));
+
+        assertThat(credentials.findActive(2L)).isEmpty();
+        assertThat(credentials.findPlatformDefault().orElseThrow().keyLast4()).isEqualTo("abcd");
+        assertThat(credentialService.loadForCall(1L).orElseThrow().apiKey()).isEqualTo(KEY);
     }
 
     @Test

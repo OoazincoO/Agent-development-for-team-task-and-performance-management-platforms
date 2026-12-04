@@ -8,3 +8,11 @@ spring:
     hikari:
       maximum-pool-size: 5
       connection-timeout: 5000
+  flyway:
+    # 自动配置已在应用类上排除，由 PostgresPersistenceConfig 读取这些值再迁移。
+    # 历史表固定在 llmgw，避免和后端 public.flyway_schema_history 抢同一张表。
+    enabled: false
+    schemas: llmgw,obs
+    default-schema: llmgw
+    table: flyway_history_llmgw
+    create-schemas: true

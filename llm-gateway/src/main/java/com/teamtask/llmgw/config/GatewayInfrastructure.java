@@ -93,14 +93,11 @@ class PostgresPersistenceConfig {
     }
 
     @Bean
-    org.flywaydb.core.Flyway flyway(DataSource dataSource) {
-        org.flywaydb.core.Flyway flyway = org.flywaydb.core.Flyway.configure()
-                .dataSource(dataSource)
-                .locations("classpath:db/migration")
-                .schemas("llmgw", "obs")
-                .defaultSchema("llmgw")
-                .createSchemas(true)
-                .load();
+    org.flywaydb.core.Flyway flyway(DataSource dataSource, org.springframework.core.env.Environment env) {
+        org.flywaydb.core.Flyway flyway = GatewayFlyway.create(
+                dataSource,
+                env.getProperty("spring.flyway.default-schema", GatewayFlyway.SCHEMA),
+                env.getProperty("spring.flyway.table", GatewayFlyway.TABLE));
         flyway.migrate();
         return flyway;
     }

@@ -61,7 +61,7 @@ curl -s -X PUT localhost:8081/admin/v1/model-settings/credential \
   -d '{"base_url":"https://api.deepseek.com","api_key":"<只在这次请求里出现>","updated_by":1}'
 ```
 
-接口只回 `credential_id` 和掩码 `****` + 末 4 位，不回明文、密文或指纹。Mock 上游时，保存前的校验是桩：`sk-invalid…` 视为认证失败并保留旧 Key，`sk-nobalance…` 视为余额不足。`LLM_GATEWAY_UPSTREAM=deepseek` 时，保存前改为请求白名单内的 `GET /v1/models`。校验失败不会覆盖旧 Key。保存成功后进程内配置版本 `model_config_version` 加 1，下一次请求即用新 Key，不必重启。
+接口只回 `credential_id` 和掩码 `****` + 末 4 位，不回明文、密文或指纹。这个写接口只写入平台默认 Key（`tenant_id` 为空）。请求体或查询参数里带上其他 `tenant_id` / `scope` 会返回 400 `CREDENTIAL_SCOPE_NOT_ALLOWED`，不会新建或覆盖别的凭证。出站 HTTP 客户端固定 `Redirect.NEVER`，3xx 当作错误，不会跟着跳转把凭证再发出去。Mock 上游时，保存前的校验是桩：`sk-invalid…` 视为认证失败并保留旧 Key，`sk-nobalance…` 视为余额不足。`LLM_GATEWAY_UPSTREAM=deepseek` 时，保存前改为请求白名单内的 `GET /v1/models`。校验失败不会覆盖旧 Key。保存成功后进程内配置版本 `model_config_version` 加 1，下一次请求即用新 Key，不必重启。
 
 改逻辑档位背后的型号（必须在 `model_allowlist` 里）同样会把版本加 1，对话档的思考开关保持关闭：
 
@@ -78,6 +78,7 @@ curl -s -X PUT localhost:8081/admin/v1/model-settings/tiers/chat \
 
 迁移脚本：`src/main/resources/db/migration/V1__llmgw_credential_and_usage.sql`。
 
+- Flyway 历史表是 `llmgw.flyway_history_llmgw`（`spring.flyway.default-schema=llmgw`、`spring.flyway.table=flyway_history_llmgw`），不使用默认的 `flyway_schema_history`，因此可以和后端底座的 `public.flyway_schema_history` 写在同一个库里。
 - `llmgw.model_credential`：`tenant_id` 为空表示平台默认。API Key 用每行独立的 DEK 做 AES-256-GCM，DEK 再用环境变量里的主密钥包一层。`dek_ciphertext` 的前 12 字节是 DEK 的 GCM IV（设计表没有单独的 `dek_iv` 列）。
 - `llmgw.model_setting`：配置版本。
 - `obs.llm_usage`：本版是非分区表，字段按可观测文档 Q6 命名。不存 Key 明文、指纹或末四位。不设 `mode` 列；降级看 `degrade_reason`。

@@ -6,6 +6,7 @@ import com.teamtask.llmgw.config.Models;
 import com.teamtask.llmgw.config.RuntimeSettings;
 import com.teamtask.llmgw.config.TierDefinition;
 import com.teamtask.llmgw.credential.CredentialService;
+import com.teamtask.llmgw.credential.CredentialWriteScope;
 import com.teamtask.llmgw.provider.ChatProviderResolver;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -61,11 +62,16 @@ public class ModelSettingsController {
     @PutMapping("/credential")
     public Map<String, Object> saveCredential(@RequestBody CredentialBody body, HttpServletRequest request) {
         callers.requirePlatformAdmin(request);
+        if (request.getParameter("tenant_id") != null) {
+            throw new GatewayException(400, "CREDENTIAL_SCOPE_NOT_ALLOWED", "只能写入平台默认 Key");
+        }
+        CredentialWriteScope.requirePlatformDefault(body.tenantId(), body.scope());
+        CredentialWriteScope.requirePlatformDefault(null, request.getParameter("scope"));
         if (body.apiKey() == null || body.apiKey().isBlank()) {
             throw new GatewayException(400, "CREDENTIAL_REJECTED", "API Key 不能为空");
         }
         long updatedBy = body.updatedBy() == null ? 0L : body.updatedBy();
-        return credentials.save(body.tenantId(), body.baseUrl(), body.apiKey(), updatedBy);
+        return credentials.save(null, body.baseUrl(), body.apiKey(), updatedBy);
     }
 
     @PostMapping("/credential/revoke")
@@ -93,6 +99,7 @@ public class ModelSettingsController {
 @JsonIgnoreProperties(ignoreUnknown = true)
 record CredentialBody(
         @JsonProperty("tenant_id") Long tenantId,
+        @JsonProperty("scope") String scope,
         @JsonProperty("base_url") String baseUrl,
         @JsonProperty("api_key") String apiKey,
         @JsonProperty("updated_by") Long updatedBy

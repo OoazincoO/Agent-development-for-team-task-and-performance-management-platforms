@@ -14,7 +14,10 @@ public final class JdkDeepSeekTransport implements DeepSeekTransport {
 
     public JdkDeepSeekTransport(GatewayProperties properties) {
         this.timeout = Duration.ofMillis(properties.getUpstreamTimeoutMs());
-        this.client = HttpClient.newBuilder().connectTimeout(timeout).build();
+        this.client = HttpClient.newBuilder()
+                .connectTimeout(timeout)
+                .followRedirects(HttpClient.Redirect.NEVER)
+                .build();
     }
 
     @Override
@@ -31,7 +34,11 @@ public final class JdkDeepSeekTransport implements DeepSeekTransport {
                         .POST(HttpRequest.BodyPublishers.ofString(request.body() == null ? "" : request.body()));
             }
             HttpResponse<String> response = client.send(builder.build(), HttpResponse.BodyHandlers.ofString());
-            return new DeepSeekHttpResponse(response.statusCode(), response.body());
+            int status = response.statusCode();
+            if (status >= 300 && status < 400) {
+                throw UpstreamCallException.fromStatus(status);
+            }
+            return new DeepSeekHttpResponse(status, response.body());
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
             throw UpstreamCallException.io();
