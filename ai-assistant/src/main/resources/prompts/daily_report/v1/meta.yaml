@@ -1,0 +1,19 @@
+prompt_id: daily_report.system
+version: 1
+version_id: daily_report.system@v1
+short_id: daily_report.v1
+feature: DAILY_REPORT
+gateway_feature: DAILY_REPORT
+tier: chat
+schema_id: daily_report/output@v1
+temperature: 0.2
+max_tokens: 1000
+lite_applies: false
+variables:
+  - {name: activity, type: array, required: true, untrusted: true}
+  - {name: yesterday_plan, type: array, required: false, untrusted: true}
+  - {name: open_tasks, type: array, required: false, untrusted: true, max_items: 10}
+  - {name: today, type: date, required: true, untrusted: false}
+token_budget: {input_max: 4000}
+owner: ai-engineer
+changelog: "v1：覆盖骨架初稿。补 json 样例、结构化 few-shot、1 条 lite 与无活动规则模板。逻辑模型 chat。"

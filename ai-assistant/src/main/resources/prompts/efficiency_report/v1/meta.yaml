@@ -1,0 +1,19 @@
+prompt_id: efficiency_report.system
+version: 1
+version_id: efficiency_report.system@v1
+short_id: efficiency_report.v1
+feature: EFFICIENCY_REPORT
+gateway_feature: EFFICIENCY_REPORT
+tier: reasoner
+lite_tier: chat
+schema_id: efficiency_report/output@v1
+temperature: 0
+max_tokens: 4000
+lite_applies: true
+variables:
+  - {name: metrics, type: array, required: true, untrusted: true}
+  - {name: scope_label, type: string, required: true, untrusted: false}
+  - {name: period_label, type: string, required: true, untrusted: false}
+token_budget: {input_max: 20000}
+owner: ai-engineer
+changelog: "v1：五段报告，数字只走 ref。默认同逻辑模型 reasoner，手动重新生成的精简模式改 chat。"
