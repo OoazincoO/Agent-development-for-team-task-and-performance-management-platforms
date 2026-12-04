@@ -1,14 +1,12 @@
 package com.teamtask.llmgw.config;
 
+import io.zonky.test.db.postgres.embedded.EmbeddedPostgres;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
-import org.testcontainers.DockerClientFactory;
-import org.testcontainers.containers.PostgreSQLContainer;
 
 import javax.sql.DataSource;
 import java.sql.Connection;
-import java.sql.DriverManager;
 import java.sql.ResultSet;
 import java.sql.Statement;
 
@@ -86,54 +84,21 @@ class FlywayHistoryCoexistenceTest {
 
     private static final class Database implements AutoCloseable {
         private final DataSource dataSource;
-        private final PostgreSQLContainer<?> container;
+        private final EmbeddedPostgres postgres;
 
-        private Database(DataSource dataSource, PostgreSQLContainer<?> container) {
+        private Database(DataSource dataSource, EmbeddedPostgres postgres) {
             this.dataSource = dataSource;
-            this.container = container;
+            this.postgres = postgres;
         }
 
         static Database open() throws Exception {
-            if (dockerAvailable()) {
-                PostgreSQLContainer<?> container = new PostgreSQLContainer<>("postgres:16-alpine")
-                        .withDatabaseName("teamtask")
-                        .withUsername("teamtask")
-                        .withPassword("local-demo-only");
-                container.start();
-                return new Database(new DriverManagerDataSource(
-                        container.getJdbcUrl(), container.getUsername(), container.getPassword()), container);
-            }
-            createLocalDatabase();
-            return new Database(new DriverManagerDataSource(
-                    "jdbc:postgresql://localhost:5432/llmgw_flyway_it", "teamtask", "local-demo-only"), null);
+            EmbeddedPostgres postgres = EmbeddedPostgres.builder().setPort(0).start();
+            return new Database(postgres.getPostgresDatabase(), postgres);
         }
 
         @Override
-        public void close() {
-            if (container != null) {
-                container.close();
-            }
-        }
-    }
-
-    private static boolean dockerAvailable() {
-        boolean socket = new java.io.File("/var/run/docker.sock").exists();
-        if (!socket && System.getenv("DOCKER_HOST") == null) {
-            return false;
-        }
-        try {
-            return DockerClientFactory.instance().isDockerAvailable();
-        } catch (Throwable ex) {
-            return false;
-        }
-    }
-
-    private static void createLocalDatabase() throws Exception {
-        try (Connection connection = DriverManager.getConnection(
-                "jdbc:postgresql://localhost:5432/postgres", "teamtask", "local-demo-only");
-             Statement statement = connection.createStatement()) {
-            statement.execute("DROP DATABASE IF EXISTS llmgw_flyway_it WITH (FORCE)");
-            statement.execute("CREATE DATABASE llmgw_flyway_it");
+        public void close() throws Exception {
+            postgres.close();
         }
     }
 }
