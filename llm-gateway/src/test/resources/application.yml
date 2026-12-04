@@ -1,0 +1,13 @@
+# 测试主密钥：32 字节 0x11 的 Base64。只存在于测试资源，不能当作部署密钥。
+management:
+  endpoint:
+    health:
+      show-details: always
+
+llmgw:
+  master-key: ERERERERERERERERERERERERERERERERERERERERERE=
+  master-key-id: test
+  retry-backoff-millis: 0
+  upstream: mock
+  call-mode: LIVE
+  auth-mode: dev

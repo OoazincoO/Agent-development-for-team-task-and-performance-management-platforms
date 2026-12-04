@@ -1,0 +1,78 @@
+# 出厂默认路由。具体 DeepSeek 型号只出现在这份配置里，待拿到 Key 后用 GET /models 核对再改。
+# 代码与调用方只使用逻辑名 chat / reasoner（或 feature-default）。
+# repair_retries 所有功能必须 <= 1，网关启动时拒绝更大的值。
+version: routing@v2
+provider: deepseek
+base_url_allowlist:
+  - https://api.deepseek.com
+model_allowlist:
+  - deepseek-flash
+  - deepseek-v4-pro
+tiers:
+  chat:
+    model: deepseek-flash
+    thinking: false
+  reasoner:
+    model: deepseek-v4-pro
+    thinking: true
+    reasoning_effort: high
+features:
+  DECOMPOSE:
+    tier: chat
+    temperature: 0.3
+    max_tokens: 2000
+    fallback_model: deepseek-v4-pro
+    timeouts: {first_token: 3s, idle: 5s, total: 30s}
+    repair_retries: 1
+  DAILY_REPORT:
+    tier: chat
+    temperature: 0.2
+    max_tokens: 1000
+    fallback_model: deepseek-v4-pro
+    timeouts: {first_token: 3s, idle: 5s, total: 15s}
+    repair_retries: 1
+  RISK_ALERT:
+    tier: chat
+    temperature: 0
+    max_tokens: 3000
+    priority: batch
+    timeouts: {per_call: 40s, job_total: 120s}
+    repair_retries: 1
+  NLQ:
+    tier: chat
+    temperature: 0
+    max_tokens: 800
+    max_rounds: 4
+    timeouts: {first_token: 3s, idle: 5s, total: 15s, per_round: 8s}
+    repair_retries: 1
+  EFFICIENCY_REPORT:
+    tier: reasoner
+    max_tokens: 12000
+    fallback_tier: chat
+    timeouts: {per_call: 90s, job_total: 120s}
+    repair_retries: 1
+  EVAL:
+    tier: reasoner
+    fallback_model: deepseek-flash
+    repair_retries: 1
+  EMBEDDING:
+    endpoint: http://tei-embed:8080
+    model: BAAI/bge-large-zh-v1.5
+    dimensions: 1024
+    repair_retries: 0
+  RERANK:
+    endpoint: http://tei-rerank:8080
+    model: BAAI/bge-reranker-v2-m3
+    enabled: false
+    repair_retries: 0
+retry:
+  max_attempts: 1
+  backoff: 0.5s
+  jitter: 0.2
+  honor_retry_after: true
+quota_90:
+  manual_regenerate_report_tier: chat
+  rag_top_k: 3
+  fewshot_variant: lite
+  nlq: {max_tokens: 400, max_rounds: 2}
+  regenerate_max_tokens_factor: 0.6
