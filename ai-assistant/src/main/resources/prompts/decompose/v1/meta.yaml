@@ -1,0 +1,19 @@
+prompt_id: decompose.system
+version: 1
+version_id: decompose.system@v1
+short_id: decompose.v1
+feature: DECOMPOSE
+gateway_feature: DECOMPOSE
+tier: chat
+schema_id: decompose/output@v1
+temperature: 0.3
+max_tokens: 2000
+lite_applies: false
+variables:
+  - {name: task, type: object, required: true, untrusted: true}
+  - {name: similar_tasks, type: array, required: false, untrusted: true, max_items: 5}
+  - {name: today, type: date, required: true, untrusted: false}
+  - {name: workdays_to_due, type: string, required: true, untrusted: false}
+token_budget: {input_max: 6000}
+owner: ai-engineer
+changelog: "v1：覆盖骨架初稿。补 json 样例、结构化 few-shot、1 条 lite 与规则模板。逻辑模型 chat。"

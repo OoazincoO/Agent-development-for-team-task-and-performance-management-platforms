@@ -1,0 +1,1 @@
+{"id":"nlq-planner-fs-1","stage":"planner","user":"我们部门上个月的延期率是多少？","output":{"tool":"get_metric","args":{"metric":"delay_rate","scope":"dept:3","period":"2026-11","group_by":"none"}}}

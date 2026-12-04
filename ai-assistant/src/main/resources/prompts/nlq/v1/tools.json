@@ -1,0 +1,83 @@
+[
+  {
+    "type": "function",
+    "function": {
+      "name": "get_metric",
+      "description": "查询一项效能指标。只读。评测集 v1 使用扁平参数：period 为 2026-11 或 2026-W49 这类字符串，scope 为 dept:3 这类字符串。应用设计中的对象形态尚未替换这套评测参数。",
+      "parameters": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["metric"],
+        "properties": {
+          "metric": {
+            "enum": [
+              "completion_rate",
+              "delay_rate",
+              "reschedule_rate",
+              "rework_rate",
+              "acceptance_wait_hours",
+              "saturation",
+              "report_submit_rate",
+              "throughput",
+              "wip"
+            ]
+          },
+          "group_by": {"enum": ["none", "dept", "member", "priority", "tag", "week", "month"]},
+          "period": {"type": "string"},
+          "scope": {"type": "string"},
+          "compare_previous": {"type": "boolean"}
+        }
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "get_metric_breakdown",
+      "description": "按一个非个人比较的维度查看指标构成。禁止用返回值做个人排名。",
+      "parameters": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["metric", "dimension"],
+        "properties": {
+          "metric": {"type": "string"},
+          "dimension": {"enum": ["dept", "priority", "tag", "week", "month"]},
+          "period": {"type": "string"},
+          "scope": {"type": "string"}
+        }
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "get_report_link",
+      "description": "生成报表页的 linkKey。不要自己拼 URL。",
+      "parameters": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["link_key"],
+        "properties": {
+          "link_key": {"type": "string"}
+        }
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "search_tasks",
+      "description": "按条件列出当前用户可见的任务。只读。",
+      "parameters": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "status": {"type": "string"},
+          "overdue": {"type": "boolean"},
+          "blocked": {"type": "boolean"},
+          "limit": {"type": "integer", "minimum": 1, "maximum": 20}
+        }
+      }
+    }
+  }
+]

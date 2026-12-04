@@ -1,0 +1,4 @@
+{"id":"nlq-answer-fs-1","stage":"answer","user":"延期率","output":{"answer":"上期延期情况见 {{ref:R1}}。作废关闭（CANCELLED、DUPLICATE、INVALID、MERGED）不进分母，ABANDONED 留在分母。","links":["metric_delay_rate"]}}
+{"id":"nlq-answer-fs-2","stage":"answer","user":"返工率趋势","output":{"answer":"返工率变化见 {{ref:R1}}。","links":["metric_rework_rate"]}}
+{"id":"nlq-answer-fs-3","stage":"answer","user":"那上上个月呢","output":{"answer":"更早一期的延期情况见 {{ref:R1}}。","links":["metric_delay_rate"]}}
+{"id":"nlq-answer-fs-4","stage":"answer","user":"谁最高","output":{"answer":"平台不提供个人之间的比较，可以按部门查看。","links":["metric_delay_rate"],"notice":"NO_RANKING"}}

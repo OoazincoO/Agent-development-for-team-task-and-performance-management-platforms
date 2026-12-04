@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$comment": "只允许 scores 与 reasonCodes。维度名和原因码的枚举由 eval/scorers/judge_codes.py 按功能校验，自由文本字段一律非法。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["scores", "reasonCodes"],
+  "properties": {
+    "scores": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 5
+      }
+    },
+    "reasonCodes": {
+      "type": "array",
+      "maxItems": 5,
+      "uniqueItems": true,
+      "items": {"type": "string", "pattern": "^[A-Z][A-Z0-9_]+$"}
+    }
+  }
+}

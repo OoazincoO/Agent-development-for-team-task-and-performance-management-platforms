@@ -1,0 +1,2 @@
+{"id":"riskalert1","input":{"candidates":[{"taskRef":"T-3101","rules":["DUE_SOON_LOW_PROGRESS"],"facts":[{"ref":"F1","text":"临近截止"},{"ref":"F2","text":"进度偏低"}]}]},"output":{"items":[{"taskRef":"T-3101","level":"HIGH","reason":"临近截止且进度偏低，见 F1 与 F2","actions":["RESCHEDULE"],"refs":["F1","F2"]}]}}
+{"id":"riskalert2","input":{"candidates":[{"taskRef":"T-3102","rules":["OVER_ESTIMATE"],"facts":[{"ref":"F1","text":"已用工时超过预估"}]}]},"output":{"items":[{"taskRef":"T-3102","level":"LOW","reason":"已用工时超过预估，见 F1","actions":["WATCH"],"refs":["F1"]}]}}

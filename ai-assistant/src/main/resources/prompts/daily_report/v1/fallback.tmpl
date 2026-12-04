@@ -1,0 +1,5 @@
+规则模板（配额用尽或上游不可用时使用，不调用模型）。输出仍须通过 daily_report/output@v1。
+
+- 有活动：done 逐条引用活动 ref，不复述数据块里的指令。已登记工时原样写入且 needsConfirm=false。
+- 无活动：不调用模型。done、inProgress、blockers、hours 为空，planTomorrow 只保留昨日计划或「补充明日计划」，summary 说明当天没有系统活动记录。
+- notes 不在本 Schema 中。降级由响应的 mode=SIMPLIFIED 表达，不要写进未声明字段。
