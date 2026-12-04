@@ -27,14 +27,16 @@ LOGIN_ROLES = {
     "ai": "sec_ai",
     "obs": "sec_obs",
     "audit": "sec_audit",
+    "ai_rw": "sec_ai_rw",
 }
 GROUP_FOR_LOGIN = {
     "app": "app_rw",
     "ai": "ai_ro",
     "obs": "obs_ops",
     "audit": "audit_owner",
+    "ai_rw": "ai_rw",
 }
-GROUP_ROLES = tuple(GROUP_FOR_LOGIN.values())
+GROUP_ROLES = tuple(dict.fromkeys(GROUP_FOR_LOGIN.values()))
 FOUNDATION_ROLES = ("app_owner", "auth_definer")
 
 
@@ -126,9 +128,9 @@ def db() -> Iterator[dict[str, str]]:
                 )
             )
         admin.execute(
-            sql.SQL("GRANT CONNECT ON DATABASE {} TO {}, {}, {}, {}").format(
+            sql.SQL("GRANT CONNECT ON DATABASE {} TO {}").format(
                 sql.Identifier(TEST_DB),
-                *[sql.Identifier(role) for role in LOGIN_ROLES.values()],
+                sql.SQL(", ").join(sql.Identifier(role) for role in LOGIN_ROLES.values()),
             )
         )
         admin.execute(
@@ -169,6 +171,7 @@ def db() -> Iterator[dict[str, str]]:
         "ai_dsn": dsn_for(LOGIN_ROLES["ai"], passwords["ai"]),
         "obs_dsn": dsn_for(LOGIN_ROLES["obs"], passwords["obs"]),
         "audit_dsn": dsn_for(LOGIN_ROLES["audit"], passwords["audit"]),
+        "ai_rw_dsn": dsn_for(LOGIN_ROLES["ai_rw"], passwords["ai_rw"]),
     }
     try:
         yield info

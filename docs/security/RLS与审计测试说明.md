@@ -4,6 +4,8 @@
 
 `V200` 不重建 `audit.audit_log`，也不再建示例 `biz.tenant` / `biz.task`。审计表、租户表和 RLS 策略以 #7 的 V1 为准。`V200` 只把表所有者改为 `audit_owner`，加上只追加触发器，以及 `audit.append_audit_log` / `audit.verify_hash_chain`。
 
+`V201` 给 AI 助手角色 `ai_rw` 授予 `USAGE ON SCHEMA audit` 和 `audit.append_audit_log` 的 `EXECUTE`。不授予审计表的读写。角色若尚不存在，这里先建成 `NOLOGIN NOBYPASSRLS`，不写口令；PR #8 后执行时会把它改成带口令的 `LOGIN`。
+
 新业务表继续用 V1 那种写法：`ENABLE` + `FORCE ROW LEVEL SECURITY`，策略为 `tenant_id = current_setting('app.tenant_id')::bigint`，不带 `missing_ok`。不要再引入第二套模板函数。应用在事务开始时执行 `set_config('app.tenant_id', ?, true)`，也就是 `SET LOCAL`。
 
 ## 本地运行
