@@ -1,6 +1,6 @@
 # 团队任务与效能管理平台 · 智能体开发
 
-本仓库面向团队任务与效能管理平台的智能体开发。当前提交的是单体仓库骨架、演示用编排，以及团队已经确认的产品、架构、安全、可观测性与 AI 工程设计文档。Spring Boot 业务代码、AI 服务和 Vue 前端由后续迭代在对应目录实现。
+本仓库面向团队任务与效能管理平台的智能体开发。当前提交的是单体仓库骨架、演示用编排，以及团队已经确认的产品、架构、安全、可观测性与 AI 工程设计文档。Spring Boot 业务代码和 AI 服务由后续迭代在对应目录实现。Vue 前端已在 `frontend/` 提供可运行骨架、登录页和任务看板拖拽原型。
 
 ## 仓库地图
 
@@ -9,7 +9,7 @@
 | `backend/` | Spring Boot 3 / Java 21 模块化单体（占位） |
 | `ai-assistant/` | AI 助手服务（占位）。提示词放在 `src/main/resources/prompts/` |
 | `llm-gateway/` | LLM 网关服务（占位） |
-| `frontend/` | Vue 3 + TypeScript + Vite + Element Plus + Pinia + ECharts + vue-draggable-plus（占位） |
+| `frontend/` | Vue 3 + TypeScript + Vite + Element Plus + Pinia + Vue Router + ECharts + vue-draggable-plus。登录与任务看板原型见 `frontend/README.md` |
 | `deploy/` | 演示用 Docker Compose。观测组件目录为 `deploy/observability/` |
 | `eval/` | 评测数据集、评分器（`eval/scorers`）和数据集工具（`eval/tools`） |
 | `docs/product/` | 产品需求 |
