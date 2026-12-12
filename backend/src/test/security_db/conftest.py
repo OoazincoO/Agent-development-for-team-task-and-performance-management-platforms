@@ -1,4 +1,4 @@
-"""先执行 PR #7 的 V1，再执行本 PR 的 V200，然后建立仅测试使用的登录角色。"""
+"""先执行 PR #7 的 V1，再按版本执行迁移目录里的全部 V*.sql，然后建立仅测试使用的登录角色。"""
 
 from __future__ import annotations
 
@@ -38,6 +38,8 @@ GROUP_FOR_LOGIN = {
 }
 GROUP_ROLES = tuple(dict.fromkeys(GROUP_FOR_LOGIN.values()))
 FOUNDATION_ROLES = ("app_owner", "auth_definer")
+# V202 幂等创建。角色是集群级对象，清库后也要删掉，避免下次测试踩到残留。
+METRIC_ROLES = ("obs_owner", "tpm_app", "obs_etl")
 
 
 def _admin_kwargs(dbname: str) -> dict[str, object]:
@@ -84,7 +86,7 @@ def _psql_file(admin_kwargs: dict[str, object], path: Path) -> None:
 
 
 def _apply_migrations(admin_kwargs: dict[str, object]) -> None:
-    """先应用 PR #7 的 V1，再按版本应用本 PR 的迁移。"""
+    """先应用 PR #7 的 V1，再按版本号应用迁移目录中的全部 V*.sql。"""
     from rls_static_check import foundation_sql
 
     files = sorted(MIGRATION_DIR.glob("V*.sql"))
@@ -97,7 +99,7 @@ def _apply_migrations(admin_kwargs: dict[str, object]) -> None:
 
 
 def _drop_roles(conn: psycopg.Connection) -> None:
-    for role in list(LOGIN_ROLES.values()) + list(GROUP_ROLES) + list(FOUNDATION_ROLES):
+    for role in list(LOGIN_ROLES.values()) + list(GROUP_ROLES) + list(FOUNDATION_ROLES) + list(METRIC_ROLES):
         conn.execute(sql.SQL("DROP ROLE IF EXISTS {}").format(sql.Identifier(role)))
 
 

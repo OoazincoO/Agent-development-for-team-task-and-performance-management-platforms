@@ -27,6 +27,7 @@ class MigrationSqlTest {
             assertThat(sql).contains(column);
         }
         assertThat(sql).contains("CHECK (repair_retries <= 1)");
+        assertThat(sql).containsPattern("repair_kind\\s+VARCHAR\\(16\\)");
         assertThat(sql).doesNotContain("credential_last4");
         assertThat(sql).doesNotContain(" key_fingerprint");
         assertThat(sql).doesNotContain("sk-");
