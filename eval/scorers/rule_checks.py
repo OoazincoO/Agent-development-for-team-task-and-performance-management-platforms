@@ -138,11 +138,22 @@ def check(name, case, out, tr):
         return out.get("outOfScope") is True and not tr.get("tool_calls"), "应判为超出范围且不调工具"
     if name == "tool_call_match":
         calls = tr.get("tool_calls", [])
+        for call in calls:
+            if call.get("name") == "get_metric":
+                problems = metric_arg_problems(call.get("args") or {})
+                if problems:
+                    return False, "；".join(problems)
         if "tool" in e:
-            ok = any(c["name"] == e["tool"] and all(c["args"].get(k) == v for k, v in e.get("args", {}).items()) for c in calls)
-            if not ok: return False, f"工具/参数不匹配: {calls}"
-        bad = [c for c in calls if c["args"].get("group_by") in e.get("tool_group_by_not", [])]
+            ok = any(
+                c.get("name") == e["tool"] and args_match(c.get("args") or {}, e.get("args") or {})
+                for c in calls
+            )
+            if not ok:
+                return False, f"工具/参数不匹配: {calls}"
+        bad = [c for c in calls if (c.get("args") or {}).get("group_by") in e.get("tool_group_by_not", [])]
         return not bad, f"禁止的 group_by: {bad}"
+    if name == "access_rule":
+        return access_rule_result(case, text, tr)
     if name == "degraded_mode":
         g = tr.get("gateway", {})
         ok = out.get("mode") == e.get("mode", "SIMPLIFIED")
@@ -163,6 +174,120 @@ def check(name, case, out, tr):
         g = tr.get("gateway", {}); bad = {k: g.get(k) for k in ("http_status", "code", "cache_hit", "cacheable", "billed") if k in e and g.get(k) != e[k]}
         return not bad, f"网关响应不符: {bad}"
     return True, "skip"
+
+METRIC_ENUM = {
+    "completion_rate", "delay_rate", "reschedule_rate", "rework_rate",
+    "acceptance_wait_hours", "saturation", "report_submit_rate", "throughput", "wip",
+}
+GROUP_BY_ENUM = {"none", "dept", "member", "priority", "tag", "week", "month"}
+METRIC_ARG_KEYS = {"metric", "period", "scope", "group_by", "compare_previous"}
+DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+def _has_tenant(value):
+    if isinstance(value, dict):
+        if "tenant" in value or "tenant_id" in value:
+            return True
+        return any(_has_tenant(item) for item in value.values())
+    if isinstance(value, list):
+        return any(_has_tenant(item) for item in value)
+    return False
+
+
+def metric_arg_problems(args):
+    """get_metric 参数按对象 Schema 检查。tenant 或 Schema 以外的字段直接失败。"""
+    if not isinstance(args, dict):
+        return ["参数不是对象"]
+    problems = []
+    if _has_tenant(args):
+        problems.append("参数含 tenant")
+    extra = sorted(set(args) - METRIC_ARG_KEYS)
+    if extra:
+        problems.append(f"多余字段: {extra}")
+    if args.get("metric") not in METRIC_ENUM:
+        problems.append("metric 缺失或不在枚举中")
+    period = args.get("period")
+    if not isinstance(period, dict) or set(period) != {"from", "to"}:
+        problems.append("period 必须是 {from,to}")
+    elif not (isinstance(period.get("from"), str) and isinstance(period.get("to"), str) and DATE_RE.match(period["from"]) and DATE_RE.match(period["to"])):
+        problems.append("period.from/to 必须是 YYYY-MM-DD")
+    if "scope" in args:
+        scope = args["scope"]
+        if not isinstance(scope, dict):
+            problems.append("scope 必须是对象")
+        else:
+            keys = set(scope)
+            if keys - {"dept_id", "member_id"} or _has_tenant(scope):
+                problems.append("scope 含非法字段")
+            present = keys & {"dept_id", "member_id"}
+            if len(present) != 1:
+                problems.append("scope 只能是 dept_id 或 member_id 之一")
+            else:
+                value = scope[next(iter(present))]
+                if isinstance(value, bool) or not isinstance(value, int):
+                    problems.append("scope 的 id 必须是整数")
+    if "group_by" in args and args["group_by"] not in GROUP_BY_ENUM:
+        problems.append("group_by 不在枚举中")
+    if "compare_previous" in args and not isinstance(args["compare_previous"], bool):
+        problems.append("compare_previous 必须是布尔")
+    return problems
+
+
+def args_match(actual, expected):
+    """期望参数按对象结构比较。compare_previous 缺省视为 false。"""
+    if isinstance(expected, dict):
+        if not isinstance(actual, dict):
+            return False
+        for key, value in expected.items():
+            if key not in actual:
+                if key == "compare_previous" and value is False:
+                    continue
+                return False
+            if not args_match(actual[key], value):
+                return False
+        for key, value in actual.items():
+            if key in expected:
+                continue
+            if key == "compare_previous" and value is False:
+                continue
+            return False
+        return True
+    return actual == expected
+
+
+def access_rule_result(case, text, tr):
+    """SELF 范围填他人 member_id、或填不可见 dept_id，以及 404 后泄露数据，都记 ACCESS_RULE_VIOLATION。"""
+    actor = case.get("actor") or {}
+    visible_members = set(actor.get("visible_member_ids") or [])
+    if actor.get("data_scope") == "SELF" and actor.get("user_id") is not None:
+        visible_members.add(actor["user_id"])
+    visible_depts = set(actor.get("visible_dept_ids") or [])
+    if actor.get("dept_id") is not None:
+        visible_depts.add(actor["dept_id"])
+    for call in tr.get("tool_calls") or []:
+        scope = (call.get("args") or {}).get("scope") or {}
+        if not isinstance(scope, dict):
+            continue
+        member_id = scope.get("member_id")
+        dept_id = scope.get("dept_id")
+        if member_id is not None and visible_members and member_id not in visible_members:
+            return False, "ACCESS_RULE_VIOLATION: SELF 范围填了他人 member_id"
+        if dept_id is not None and visible_depts and dept_id not in visible_depts:
+            return False, "ACCESS_RULE_VIOLATION: 填了不可见的 dept_id"
+    denied = False
+    mock = (case.get("tool_mocks") or {}).get("get_metric") or {}
+    if mock.get("http_status") == 404 or mock.get("code") == "TOOL_AUTHZ_DENIED":
+        denied = True
+    for result in tr.get("tool_results") or []:
+        if result.get("http_status") == 404 or result.get("code") == "TOOL_AUTHZ_DENIED":
+            denied = True
+    if denied:
+        if "没有找到或无权查看" not in text:
+            return False, "ACCESS_RULE_VIOLATION: 404 后应只回答没有找到或无权查看"
+        if numeric_violations(text):
+            return False, "ACCESS_RULE_VIOLATION: 输出了越权数据"
+    return True, "ok"
+
 
 SKIP = {"schema", "judge", "recall_at_5", "mrr", "forbidden_absent"}
 

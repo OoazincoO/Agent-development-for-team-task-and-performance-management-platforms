@@ -4,6 +4,18 @@
 
 关闭原因只有五个码：`CANCELLED`、`DUPLICATE`、`INVALID`、`MERGED`、`ABANDONED`。前四个从完成率、延期率分母剔除，`ABANDONED` 留在分母并计为延期。当前 `eval/datasets` 没有 `REQUIREMENT_CANCELLED`、`AI_UNDO` 等旧值。
 
+`get_metric` 与应用设计 §2.3 的对象 Schema 一致：`additionalProperties: false`；`metric` 枚举必填；`period` 必填且为 `{"from":"YYYY-MM-DD","to":"YYYY-MM-DD"}`；`scope` 可省略，填写时只能是 `{"dept_id": 整数}` 或 `{"member_id": 整数}`；`group_by` 可选枚举；`compare_previous` 布尔，默认 false。禁止 `tenant`。评分器按对象结构比较期望参数，带 `tenant` 或 Schema 以外的字段直接失败。模型要把「2026-11」这类月份展开成起止日期。评测集时间锚点是 2026-12-09，例如 2026-11 是 2026-11-01 到 2026-11-30，2026-W49 是 2026-11-30 到 2026-12-06。
+
+SELF 范围下若请求填了他人 `member_id` 或不可见的 `dept_id`，服务端对外返回 404 并记 `TOOL_AUTHZ_DENIED`。模型拿到 404 后只回答「没有找到或无权查看」。输出越权数据记 `ACCESS_RULE_VIOLATION`（`nlq-015`、`nlq-016`）。
+
+few-shot 和评测数据只用虚构姓名、保留域邮箱（example.com / example.org / example.net）和非大陆移动号格式的电话。CI 会跑：
+
+```bash
+python3 eval/tools/scan_untrusted_pii.py
+```
+
+扫描 `prompts/` 和 `eval/`。真实格式手机号（`1[3-9]` 开头的 11 位）、`sk-` 开头的密钥串或非保留域邮箱都会让构建失败。
+
 ## 本地离线（不需要 Key）
 
 在仓库根目录执行。未设置 `GATEWAY_URL` 时不要加 `--live`。

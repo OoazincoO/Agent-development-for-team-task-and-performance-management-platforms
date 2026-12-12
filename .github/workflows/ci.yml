@@ -82,6 +82,9 @@ jobs:
       - name: Validate datasets
         run: python3 eval/tools/validate_datasets.py
 
+      - name: Scan prompts and eval for real phone numbers, secrets, and emails
+        run: python3 eval/tools/scan_untrusted_pii.py
+
       - name: Scorer self-tests
         run: |
           python3 eval/scorers/test_rule_checks.py

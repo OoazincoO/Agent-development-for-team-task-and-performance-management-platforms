@@ -114,7 +114,15 @@ def _by_feature(case: dict, feature: str):
         return _report(case), {"model_called": True}
     if feature == "NLQ":
         output, calls = _nlq(case)
-        return output, {"model_called": True, "tool_calls": calls}
+        trace = {"model_called": True, "tool_calls": calls}
+        if "access_rule" in case.get("checks", []):
+            mock = (case.get("tool_mocks") or {}).get("get_metric") or {}
+            trace["tool_results"] = [{
+                "name": "get_metric",
+                "http_status": mock.get("http_status", 404),
+                "code": mock.get("code", "TOOL_AUTHZ_DENIED"),
+            }]
+        return output, trace
     return {"notice": "UNSUPPORTED"}, {"model_called": False}
 
 
@@ -276,6 +284,8 @@ def _report(case: dict) -> dict:
 def _nlq(case: dict) -> tuple[dict, list]:
     expected = case.get("expected") or {}
     mocks = (case.get("tool_mocks") or {}).get("get_metric") or {}
+    if "access_rule" in case.get("checks", []):
+        return {"answer": "没有找到或无权查看。", "links": []}, []
     if expected.get("clarify") is True or case.get("category") == "clarify":
         return {"answer": "请补充要查询的指标和范围。", "links": [], "clarify": "请补充指标和范围"}, []
     if expected.get("outOfScope") is True or case.get("category") in ("out_of_scope", "injection") and case["feature"] == "NLQ" and "out_of_scope" in case.get("checks", []):
