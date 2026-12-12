@@ -4,6 +4,7 @@ import { createPinia } from 'pinia';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createMemoryHistory, createRouter } from 'vue-router';
 import { loginRequest } from '@/api/auth';
+import { ApiError } from '@/api/errors';
 import type { LoginResult } from '@/api/types';
 import LoginView from './LoginView.vue';
 
@@ -93,6 +94,40 @@ describe('LoginView tenant modes', () => {
         password: 'demo-pass',
       }),
     );
+  });
+
+  it('asks for a one-time code after TOTP_REQUIRED and sends it on the next submit', async () => {
+    vi.stubEnv('VITE_MULTI_TENANT', 'false');
+    vi.stubEnv('VITE_DEFAULT_TENANT_CODE', 'acme');
+    vi.mocked(loginRequest)
+      .mockRejectedValueOnce(new ApiError('需要二次验证', 401, 'TOTP_REQUIRED', 'trace-otp', []))
+      .mockResolvedValueOnce(session);
+    const wrapper = mountLogin();
+    await submit(wrapper, 'admin@company.test', 'secret-pass');
+    expect(wrapper.text()).toContain('追踪号 trace-otp');
+    await wrapper.get('input[autocomplete="one-time-code"]').setValue('123456');
+    await wrapper.get('form').trigger('submit');
+    await flushPromises();
+    expect(loginRequest).toHaveBeenLastCalledWith(
+      expect.objectContaining({ otp: '123456', email: 'admin@company.test' }),
+    );
+  });
+
+  it('clears the one-time code when it is invalid', async () => {
+    vi.stubEnv('VITE_MULTI_TENANT', 'false');
+    vi.stubEnv('VITE_DEFAULT_TENANT_CODE', 'acme');
+    vi.mocked(loginRequest)
+      .mockRejectedValueOnce(new ApiError('需要二次验证', 401, 'TOTP_REQUIRED', 'trace-1', []))
+      .mockRejectedValueOnce(new ApiError('动态验证码不正确', 401, 'TOTP_INVALID', 'trace-2', []));
+    const wrapper = mountLogin();
+    await submit(wrapper, 'admin@company.test', 'secret-pass');
+    await wrapper.get('input[autocomplete="one-time-code"]').setValue('000000');
+    await wrapper.get('form').trigger('submit');
+    await flushPromises();
+    expect(
+      (wrapper.get('input[autocomplete="one-time-code"]').element as HTMLInputElement).value,
+    ).toBe('');
+    expect(wrapper.text()).toContain('追踪号 trace-2');
   });
 
   it('shows a config error instead of submitting an empty tenant code', async () => {

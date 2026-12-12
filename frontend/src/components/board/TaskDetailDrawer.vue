@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue';
-import { ApiError } from '@/api/errors';
+import { formatApiError } from '@/api/errors';
 import { fetchTask } from '@/api/tasks';
 import type { TaskDetail } from '@/api/types';
 import SafeMarkdown from '@/components/markdown/SafeMarkdown.vue';
@@ -23,7 +23,7 @@ watch(
     try {
       detail.value = await fetchTask(taskId);
     } catch (err) {
-      error.value = err instanceof ApiError ? err.message : '任务详情加载失败';
+      error.value = formatApiError(err, '任务详情加载失败');
     } finally {
       loading.value = false;
     }

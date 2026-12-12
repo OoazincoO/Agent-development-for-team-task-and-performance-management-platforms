@@ -21,7 +21,7 @@ import {
   revokeFamily,
 } from './state.ts';
 import { applyTransition } from './transitions.ts';
-import { HttpError, TASK_STATUSES, type Account, type TaskStatus } from './types.ts';
+import { HttpError, TASK_STATUSES, type Account } from './types.ts';
 
 const LOCK_MS = 15 * 60 * 1000;
 const MAX_FAILURES = 5;
@@ -58,12 +58,6 @@ function verifyCsrf(req: IncomingMessage): void {
   }
 }
 
-function bearer(req: IncomingMessage): string | undefined {
-  const header = req.headers.authorization;
-  if (!header?.startsWith('Bearer ')) return undefined;
-  return header.slice('Bearer '.length).trim();
-}
-
 async function handleLogin(req: IncomingMessage, res: ServerResponse): Promise<void> {
   const body = await readJson(req);
   if (!isRecord(body)) throw new HttpError(400, 'VALIDATION_ERROR', '请求体格式不正确');
@@ -84,10 +78,6 @@ async function handleLogin(req: IncomingMessage, res: ServerResponse): Promise<v
   if (tenantCode !== 'demo') {
     throw new HttpError(401, 'INVALID_CREDENTIALS', '账号或密码错误');
   }
-  if (email === 'admin@example.com') {
-    throw new HttpError(401, 'TOTP_REQUIRED', '超级管理员需要二次验证，本期 mock 不提供');
-  }
-
   const state = getState();
   const failureKey = `${tenantCode}:${email}`;
   const failure = state.failures.get(failureKey);
@@ -98,13 +88,22 @@ async function handleLogin(req: IncomingMessage, res: ServerResponse): Promise<v
     const captchaId = readString(body.captchaId);
     const captchaCode = readString(body.captchaCode).trim().toUpperCase();
     const captcha = state.captchas.get(captchaId);
-    if (!captcha || captcha.expiresAt <= Date.now() || captcha.code !== captchaCode) {
-      throw new HttpError(400, 'CAPTCHA_REQUIRED', '请填写验证码');
+    const captchaDetail = [{ field: 'captchaRequired', message: 'true' }];
+    if (!captcha || captcha.expiresAt <= Date.now()) {
+      throw new HttpError(400, 'CAPTCHA_REQUIRED', '请填写验证码', captchaDetail);
+    }
+    if (captcha.code !== captchaCode) {
+      throw new HttpError(400, 'CAPTCHA_INVALID', '验证码不正确', captchaDetail);
     }
     state.captchas.delete(captchaId);
   }
 
   const account = state.accounts.find((item) => item.email === email && item.password === password);
+  if (account && (account.platformAdmin || account.roles.includes('SUPER_ADMIN'))) {
+    const otp = readString(body.otp).trim();
+    if (!otp) throw new HttpError(401, 'TOTP_REQUIRED', '需要二次验证');
+    if (!/^\d{6}$/.test(otp)) throw new HttpError(401, 'TOTP_INVALID', '动态验证码不正确');
+  }
   if (!account) {
     const count = (failure?.count ?? 0) + 1;
     if (count >= MAX_FAILURES) {
@@ -163,16 +162,13 @@ function handleRefresh(req: IncomingMessage, res: ServerResponse): void {
 
 function handleLogout(req: IncomingMessage, res: ServerResponse): void {
   verifyCsrf(req);
-  const state = getState();
   const refresh = readCookie(req.headers.cookie, 'refresh_token');
-  if (refresh) {
-    const record = state.refreshTokens.get(refresh);
-    if (record) revokeFamily(record.familyId);
-  }
-  const access = bearer(req);
-  if (access) state.accessTokens.delete(access);
+  if (!refresh) throw new HttpError(401, 'UNAUTHORIZED', '缺少刷新令牌');
+  const record = getState().refreshTokens.get(refresh);
+  if (!record) throw new HttpError(401, 'UNAUTHORIZED', '刷新令牌无效');
+  revokeFamily(record.familyId);
   clearSessionCookies(req, res);
-  sendEmpty(res, 200);
+  sendEmpty(res, 204);
 }
 
 function handleMe(req: IncomingMessage, res: ServerResponse): void {
@@ -227,7 +223,6 @@ async function handleAction(
   if (typeof body.version !== 'number' || !Number.isInteger(body.version)) {
     throw new HttpError(400, 'VALIDATION_ERROR', '缺少任务版本号');
   }
-  const toStatus = readString(body.toStatus);
   const task = state.tasks.find((item) => item.id === taskId);
   if (!task) throw new HttpError(404, 'NOT_FOUND', '任务不存在');
   if (task.version !== body.version) {
@@ -237,7 +232,6 @@ async function handleAction(
     account,
     task,
     action,
-    (TASK_STATUSES as readonly string[]).includes(toStatus) ? (toStatus as TaskStatus) : null,
     readString(body.reason).trim(),
     readString(body.closeReason).trim(),
   );

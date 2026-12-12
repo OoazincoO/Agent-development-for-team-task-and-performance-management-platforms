@@ -7,6 +7,7 @@ export interface LoginInput {
   password: string;
   captchaId?: string;
   captchaCode?: string;
+  otp?: string;
 }
 
 export function loginRequest(input: LoginInput): Promise<LoginResult> {
@@ -30,6 +31,7 @@ export function refreshRequest(): Promise<LoginResult> {
 export function logoutRequest(): Promise<void> {
   return request<void>('/auth/logout', {
     method: 'POST',
+    auth: false,
     csrf: true,
     retryOnUnauthorized: false,
   });

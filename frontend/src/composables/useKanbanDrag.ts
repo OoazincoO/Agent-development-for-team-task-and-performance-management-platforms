@@ -1,10 +1,9 @@
 import { ElMessage } from 'element-plus';
 import { computed, ref } from 'vue';
-import { ApiError } from '@/api/errors';
+import { ApiError, formatApiError } from '@/api/errors';
 import { transitTask } from '@/api/tasks';
 import type { BoardColumn, TaskStatus, TaskSummary } from '@/api/types';
-import { actionForTransition } from '@/constants/task';
-import { useAuthStore } from '@/stores/auth';
+import { actionForTransition, illegalTransitionMessage } from '@/constants/task';
 import { useBoardStore } from '@/stores/board';
 
 export interface KanbanDragEvent {
@@ -39,7 +38,6 @@ function findInSnapshot(snapshot: BoardColumn[], taskId: string): TaskSummary | 
 
 export function useKanbanDrag() {
   const board = useBoardStore();
-  const auth = useAuthStore();
   const saving = ref(false);
   const locked = ref(false);
   const dragging = ref(false);
@@ -76,11 +74,12 @@ export function useKanbanDrag() {
     settle?.(value);
   }
 
-  async function rollback(message: string, level: 'error' | 'info') {
+  async function rollback(message: string, level: 'error' | 'info', reload = false) {
     if (snapshot) {
       board.setColumns(snapshot);
       snapshot = null;
     }
+    if (reload) await board.load();
     if (level === 'error') ElMessage.error(message);
     else ElMessage.info(message);
   }
@@ -118,15 +117,22 @@ export function useKanbanDrag() {
     }
 
     moveTask(findLive(taskId) ?? source, toStatus, event.newIndex);
+    const illegal = illegalTransitionMessage(source.status, toStatus);
+    if (illegal) {
+      await rollback(illegal, 'error');
+      return;
+    }
     const action = actionForTransition(source.status, toStatus);
-    const roles = auth.user?.roles ?? [];
-    const leader = roles.includes('DEPT_LEADER') || roles.includes('SUPER_ADMIN');
+    if (!action) {
+      await rollback('不能完成这次移动', 'error');
+      return;
+    }
     let reason: string | undefined;
     let closeReason: string | undefined;
 
     locked.value = true;
     try {
-      if (action === 'reject' || action === 'reopen' || (action === 'close' && leader)) {
+      if (action === 'reject' || action === 'reopen' || action === 'close') {
         const answer = await askReason(action);
         if (!answer) {
           await rollback('已取消本次移动', 'info');
@@ -136,17 +142,17 @@ export function useKanbanDrag() {
         else reason = answer;
       }
       saving.value = true;
-      const updated = await transitTask(source.id, action ?? 'unsupported', {
+      const updated = await transitTask(source.id, action, {
         version: source.version,
-        toStatus,
         reason,
         closeReason,
       });
       board.applyUpdated(updated);
       snapshot = null;
     } catch (error) {
-      const message = error instanceof ApiError ? error.message : '状态更新失败，已回滚';
-      await rollback(message, 'error');
+      const message = formatApiError(error, '状态更新失败，已回滚');
+      const reload = error instanceof ApiError && (error.status === 409 || error.status === 404);
+      await rollback(message, 'error', reload);
     } finally {
       saving.value = false;
       locked.value = false;

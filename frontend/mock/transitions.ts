@@ -1,3 +1,4 @@
+import { CLOSE_REASON_CODES } from '../src/constants/closeReasons.ts';
 import { getState } from './state.ts';
 import {
   HttpError,
@@ -15,25 +16,23 @@ const STATUS_LABEL: Record<TaskStatus, string> = {
   CLOSED: '已关闭',
 };
 
-const CLOSE_REASONS = new Set([
-  'REQUIREMENT_CANCELLED',
-  'DUPLICATE',
-  'INVALID',
-  'MERGED',
-  'ABANDONED',
-]);
-
 const UNFINISHED = new Set<TaskStatus>(['TODO', 'IN_PROGRESS', 'PENDING_ACCEPT']);
 
-const ACTION_BY_MOVE: Record<string, TaskAction> = {
-  'TODO>IN_PROGRESS': 'start',
-  'IN_PROGRESS>PENDING_ACCEPT': 'submit',
-  'PENDING_ACCEPT>DONE': 'accept',
-  'PENDING_ACCEPT>IN_PROGRESS': 'reject',
-  'DONE>IN_PROGRESS': 'reopen',
-  'TODO>CLOSED': 'close',
-  'IN_PROGRESS>CLOSED': 'close',
-  'PENDING_ACCEPT>CLOSED': 'close',
+const ACTION_TARGET: Record<TaskAction, TaskStatus> = {
+  start: 'IN_PROGRESS',
+  submit: 'PENDING_ACCEPT',
+  accept: 'DONE',
+  reject: 'IN_PROGRESS',
+  reopen: 'IN_PROGRESS',
+  close: 'CLOSED',
+};
+
+const ACTION_FROM: Record<Exclude<TaskAction, 'close'>, TaskStatus> = {
+  start: 'TODO',
+  submit: 'IN_PROGRESS',
+  accept: 'PENDING_ACCEPT',
+  reject: 'PENDING_ACCEPT',
+  reopen: 'DONE',
 };
 
 function isLeader(account: Account): boolean {
@@ -49,21 +48,24 @@ export function applyTransition(
   account: Account,
   task: MockTask,
   action: string,
-  toStatus: TaskStatus | null,
   reason: string,
   closeReason: string,
 ): void {
+  if (!(action in ACTION_TARGET)) {
+    throw new HttpError(409, 'CONFLICT', '无法识别的状态动作');
+  }
+  const taskAction = action as TaskAction;
+  const toStatus = ACTION_TARGET[taskAction];
   if (task.status === 'CLOSED') {
     throw new HttpError(409, 'CONFLICT', '已关闭的任务不能再迁移');
   }
-  if (task.status === 'DONE' && toStatus === 'CLOSED') {
+  if (taskAction === 'close' && task.status === 'DONE') {
     throw new HttpError(409, 'CONFLICT', '已完成的任务不能关闭');
   }
-  if (!toStatus) {
-    throw new HttpError(409, 'CONFLICT', '无法识别目标状态');
+  if (taskAction === 'close' && !UNFINISHED.has(task.status)) {
+    throw new HttpError(409, 'CONFLICT', '只有未完成的任务可以关闭');
   }
-  const expected = ACTION_BY_MOVE[`${task.status}>${toStatus}`];
-  if (!expected || expected !== action) {
+  if (taskAction !== 'close' && ACTION_FROM[taskAction] !== task.status) {
     throw new HttpError(
       409,
       'CONFLICT',
@@ -105,13 +107,10 @@ export function applyTransition(
     }
   }
   if (action === 'close') {
-    if (!UNFINISHED.has(task.status)) {
-      throw new HttpError(409, 'CONFLICT', '只有未完成的任务可以关闭');
-    }
     if (!isLeader(account)) {
       throw new HttpError(403, 'FORBIDDEN', '只有部门主管可以关闭任务');
     }
-    if (!CLOSE_REASONS.has(closeReason)) {
+    if (!CLOSE_REASON_CODES.has(closeReason)) {
       throw new HttpError(422, 'BUSINESS_RULE', '关闭时必须填写关闭原因');
     }
   }

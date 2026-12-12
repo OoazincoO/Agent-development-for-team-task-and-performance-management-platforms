@@ -32,8 +32,5 @@ export function mockApiPlugin(): Plugin {
     configureServer(server) {
       server.middlewares.use(mockMiddleware);
     },
-    configurePreviewServer(server) {
-      server.middlewares.use(mockMiddleware);
-    },
   };
 }

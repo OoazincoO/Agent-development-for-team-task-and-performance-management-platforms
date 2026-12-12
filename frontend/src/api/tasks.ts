@@ -16,7 +16,7 @@ export function fetchTask(id: string): Promise<TaskDetail> {
 
 export function transitTask(
   id: string,
-  action: TaskAction | 'unsupported',
+  action: TaskAction,
   payload: TransitPayload,
 ): Promise<TaskDetail> {
   return request<TaskDetail>(`/tasks/${encodeURIComponent(id)}/actions/${action}`, {

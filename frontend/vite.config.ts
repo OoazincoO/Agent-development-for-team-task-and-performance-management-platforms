@@ -4,12 +4,12 @@ import { defineConfig, loadEnv } from 'vite';
 import { resolveTenantConfig } from './src/config/tenant.ts';
 import { mockApiPlugin } from './mock/plugin.ts';
 
-export default defineConfig(({ command, mode }) => {
+export default defineConfig(({ command, mode, isPreview }) => {
   const env = loadEnv(mode, process.cwd(), '');
   if (!process.env.VITEST && (command === 'serve' || command === 'build')) {
     resolveTenantConfig(env);
   }
-  const useMock = env.VITE_USE_MOCK !== 'false';
+  const useMock = command === 'serve' && !isPreview && env.VITE_USE_MOCK === 'true';
   const proxyTarget = env.API_PROXY_TARGET || 'http://localhost:8080';
 
   return {
@@ -34,6 +34,12 @@ export default defineConfig(({ command, mode }) => {
     },
     preview: {
       port: 4173,
+      proxy: {
+        '/api': {
+          target: proxyTarget,
+          changeOrigin: true,
+        },
+      },
     },
   };
 });

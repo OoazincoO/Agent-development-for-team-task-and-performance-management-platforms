@@ -1,7 +1,13 @@
 import { defineStore } from 'pinia';
 import { ref } from 'vue';
 import { loginRequest, logoutRequest, refreshRequest, type LoginInput } from '@/api/auth';
+import { readCsrfToken } from '@/api/csrf';
+import { ApiError } from '@/api/errors';
+import { browserRefreshBus, browserRefreshLock, refreshAcrossTabs } from '@/auth/crossTabRefresh';
 import type { LoginResult, PublicUser } from '@/api/types';
+
+const refreshLock = browserRefreshLock();
+const refreshBus = browserRefreshBus();
 
 export const useAuthStore = defineStore('auth', () => {
   const accessToken = ref<string | null>(null);
@@ -28,8 +34,6 @@ export const useAuthStore = defineStore('auth', () => {
   async function logout() {
     try {
       await logoutRequest();
-    } catch {
-      // 网络失败也要清掉内存里的访问令牌。
     } finally {
       clearSession();
     }
@@ -37,13 +41,22 @@ export const useAuthStore = defineStore('auth', () => {
 
   function tryRefresh(): Promise<boolean> {
     if (!refreshInflight) {
-      refreshInflight = refreshRequest()
+      const csrfBefore = readCsrfToken();
+      refreshInflight = refreshAcrossTabs(
+        csrfBefore,
+        refreshRequest,
+        refreshLock,
+        refreshBus,
+        readCsrfToken,
+      )
         .then((result) => {
           setSession(result);
           return true;
         })
-        .catch(() => {
-          clearSession();
+        .catch((error: unknown) => {
+          if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
+            clearSession();
+          }
           return false;
         })
         .finally(() => {

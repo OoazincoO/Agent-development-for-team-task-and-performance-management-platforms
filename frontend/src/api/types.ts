@@ -69,7 +69,6 @@ export interface BoardResponse {
 
 export interface TransitPayload {
   version: number;
-  toStatus: TaskStatus;
   reason?: string;
   closeReason?: string;
 }

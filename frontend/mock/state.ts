@@ -33,12 +33,25 @@ function isoDay(offset: number): string {
 
 function createState(): MockState {
   const people: Person[] = [
+    { id: '1', name: '管理员' },
     { id: '31', name: '林晓' },
     { id: '21', name: '周衡' },
     { id: '32', name: '陈可' },
   ];
   // 口令是公开演示值，满足后端「至少 8 位」的校验。真实环境使用 BCrypt。
   const accounts: Account[] = [
+    {
+      id: '1',
+      email: 'admin@example.com',
+      password: 'demo-pass',
+      name: '管理员',
+      tenantId: '1',
+      deptId: '3',
+      roles: ['SUPER_ADMIN'],
+      permissions: ['task:read', 'task:accept', 'task:close'],
+      dataScope: 'ALL',
+      platformAdmin: true,
+    },
     {
       id: '31',
       email: 'employee@example.com',
@@ -204,7 +217,7 @@ function createState(): MockState {
       dueDate: isoDay(-20),
       blocked: false,
       blockedReason: null,
-      closeReason: 'REQUIREMENT_CANCELLED',
+      closeReason: 'CANCELLED',
       lastReason: null,
       parentId: null,
       version: 6,
@@ -246,6 +259,11 @@ export function getState(): MockState {
   const holder = globalThis as typeof globalThis & { [GLOBAL_KEY]?: MockState };
   if (!holder[GLOBAL_KEY]) holder[GLOBAL_KEY] = createState();
   return holder[GLOBAL_KEY];
+}
+
+export function resetMockState(): void {
+  const holder = globalThis as typeof globalThis & { [GLOBAL_KEY]?: MockState };
+  holder[GLOBAL_KEY] = createState();
 }
 
 export function issueFamily(userId: string): {

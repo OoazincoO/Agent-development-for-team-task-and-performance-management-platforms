@@ -1,4 +1,7 @@
 import type { Priority, TaskAction, TaskStatus } from '@/api/types';
+import { CLOSE_REASONS } from '@/constants/closeReasons';
+
+export { CLOSE_REASONS };
 
 export const TASK_STATUSES = [
   'TODO',
@@ -23,14 +26,6 @@ export const PRIORITY_LABEL: Record<Priority, string> = {
   P3: 'P3 低',
 };
 
-export const CLOSE_REASONS = [
-  { value: 'REQUIREMENT_CANCELLED', label: '需求取消' },
-  { value: 'DUPLICATE', label: '重复' },
-  { value: 'INVALID', label: '无效' },
-  { value: 'MERGED', label: '合并' },
-  { value: 'ABANDONED', label: '放弃' },
-] as const;
-
 const ACTION_BY_MOVE: Record<string, TaskAction> = {
   'TODO>IN_PROGRESS': 'start',
   'IN_PROGRESS>PENDING_ACCEPT': 'submit',
@@ -44,6 +39,13 @@ const ACTION_BY_MOVE: Record<string, TaskAction> = {
 
 export function actionForTransition(from: TaskStatus, to: TaskStatus): TaskAction | null {
   return ACTION_BY_MOVE[`${from}>${to}`] ?? null;
+}
+
+export function illegalTransitionMessage(from: TaskStatus, to: TaskStatus): string | null {
+  if (actionForTransition(from, to)) return null;
+  if (from === 'DONE' && to === 'CLOSED') return '已完成的任务不能关闭';
+  if (from === 'CLOSED') return '已关闭的任务不能再迁移';
+  return `不能从「${STATUS_LABEL[from]}」直接进入「${STATUS_LABEL[to]}」`;
 }
 
 export function closeReasonLabel(value: string | null): string {

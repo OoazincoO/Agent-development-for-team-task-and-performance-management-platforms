@@ -1,5 +1,5 @@
 import { readCsrfToken } from './csrf';
-import { ApiError } from './errors';
+import { ApiError, type ApiFieldError } from './errors';
 
 interface HttpDeps {
   getAccessToken: () => string | null;
@@ -42,6 +42,22 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
 }
 
+export function requestCredentials(path: string, base: string): RequestCredentials {
+  const crossOrigin = /^https?:\/\//i.test(base);
+  if (crossOrigin && path.startsWith('/auth/')) return 'include';
+  return 'same-origin';
+}
+
+function readDetails(value: unknown): ApiFieldError[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((item) => {
+    if (!isRecord(item) || typeof item.field !== 'string' || typeof item.message !== 'string') {
+      return [];
+    }
+    return [{ field: item.field, message: item.message }];
+  });
+}
+
 export async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
   const useAuth = options.auth !== false;
   const token = deps.getAccessToken();
@@ -61,40 +77,48 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
     }
   }
 
+  const sentToken = useAuth ? deps.getAccessToken() : null;
   const headers = new Headers();
   headers.set('Accept', 'application/json');
   if (options.body !== undefined) headers.set('Content-Type', 'application/json');
-  if (useAuth) {
-    const current = deps.getAccessToken();
-    if (current) headers.set('Authorization', `Bearer ${current}`);
-  }
+  if (sentToken) headers.set('Authorization', `Bearer ${sentToken}`);
   if (options.csrf) {
     const csrf = readCsrfToken();
     if (csrf) headers.set('X-CSRF-Token', csrf);
   }
   if (options.idempotent) headers.set('Idempotency-Key', crypto.randomUUID());
 
-  const response = await fetch(`${apiBase()}${path}`, {
+  const base = apiBase();
+  const response = await fetch(`${base}${path}`, {
     method: options.method ?? 'GET',
     headers,
     body: options.body === undefined ? undefined : JSON.stringify(options.body),
-    credentials: 'include',
+    credentials: requestCredentials(path, base),
   });
-
-  if (response.status === 401 && options.retryOnUnauthorized !== false && !options.retried) {
-    const refreshed = await deps.refresh();
-    if (refreshed) return request<T>(path, { ...options, retried: true });
-    deps.onUnauthorized();
-  }
 
   const text = await response.text();
   const payload: unknown = text ? parseJson(text) : null;
+  const record = isRecord(payload) ? payload : {};
+  const code = typeof record.code === 'string' ? record.code : 'HTTP_ERROR';
+
+  if (response.status === 401 && options.retryOnUnauthorized !== false && !options.retried) {
+    if (code === 'TOKEN_REVOKED' || code === 'REFRESH_REUSED') {
+      deps.onUnauthorized();
+    } else {
+      const current = deps.getAccessToken();
+      if (sentToken && current && current !== sentToken) {
+        return request<T>(path, { ...options, retried: true });
+      }
+      const refreshed = await deps.refresh();
+      if (refreshed) return request<T>(path, { ...options, retried: true });
+      deps.onUnauthorized();
+    }
+  }
+
   if (!response.ok) {
-    const record = isRecord(payload) ? payload : {};
     const message = typeof record.message === 'string' ? record.message : '请求失败';
-    const code = typeof record.code === 'string' ? record.code : 'HTTP_ERROR';
     const traceId = typeof record.traceId === 'string' ? record.traceId : '';
-    throw new ApiError(message, response.status, code, traceId);
+    throw new ApiError(message, response.status, code, traceId, readDetails(record.details));
   }
   return payload as T;
 }

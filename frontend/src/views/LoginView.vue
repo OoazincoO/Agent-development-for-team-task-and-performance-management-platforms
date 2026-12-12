@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { Lock, Message, OfficeBuilding } from '@element-plus/icons-vue';
 import type { FormInstance, FormRules } from 'element-plus';
-import { reactive, ref } from 'vue';
+import { defineAsyncComponent, reactive, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { fetchCaptcha } from '@/api/auth';
-import { ApiError } from '@/api/errors';
+import { ApiError, formatApiError } from '@/api/errors';
 import { readTenantConfig } from '@/config/readTenantConfig';
 import type { TenantConfig } from '@/config/tenant';
 import { safeInternalPath } from '@/router/redirect';
@@ -16,8 +16,13 @@ const router = useRouter();
 const formRef = ref<FormInstance>();
 const submitting = ref(false);
 const error = ref('');
+const needsOtp = ref(false);
 const captchaId = ref('');
 const captchaUrl = ref('');
+const MockAccountHint =
+  import.meta.env.VITE_USE_MOCK === 'true'
+    ? defineAsyncComponent(() => import('./MockAccountHint.vue'))
+    : null;
 
 let tenantConfig: TenantConfig | null = null;
 let configError = '';
@@ -33,6 +38,7 @@ const form = reactive({
   email: '',
   password: '',
   captchaCode: '',
+  otp: '',
 });
 
 const rules: FormRules = {
@@ -74,11 +80,22 @@ async function submit() {
       password: form.password,
       captchaId: captchaId.value || undefined,
       captchaCode: form.captchaCode.trim() || undefined,
+      otp: needsOtp.value ? form.otp.trim() : undefined,
     });
     await router.push(safeInternalPath(route.query.redirect));
   } catch (err) {
-    error.value = err instanceof ApiError ? err.message : '登录失败';
-    if (err instanceof ApiError && err.code === 'CAPTCHA_REQUIRED') await loadCaptcha();
+    error.value = formatApiError(err, '登录失败');
+    if (err instanceof ApiError) {
+      if (err.code === 'TOTP_REQUIRED') needsOtp.value = true;
+      if (err.code === 'TOTP_INVALID') {
+        needsOtp.value = true;
+        form.otp = '';
+      }
+      const captchaRequired = err.details.some((detail) => detail.field === 'captchaRequired');
+      if (err.code === 'CAPTCHA_REQUIRED' || err.code === 'CAPTCHA_INVALID' || captchaRequired) {
+        await loadCaptcha();
+      }
+    }
   } finally {
     submitting.value = false;
   }
@@ -88,18 +105,14 @@ async function submit() {
 <template>
   <div class="login">
     <section class="hero">
-      <p class="eyebrow">本地原型</p>
+      <p class="eyebrow">任务与效能</p>
       <h1>团队任务与效能管理平台</h1>
-      <p class="lead">登录后查看按状态分列的任务看板，并试用拖拽换列。</p>
+      <p class="lead">使用邮箱和密码登录，进入任务看板。</p>
     </section>
     <section class="panel">
       <h2>登录</h2>
       <p class="panel-lead">
-        {{
-          showTenantField
-            ? '填写租户编码、邮箱和密码。这里不会连接真实后端。'
-            : '填写邮箱和密码。租户编码由部署配置填入，这里不会连接真实后端。'
-        }}
+        {{ showTenantField ? '填写租户编码、邮箱和密码。' : '填写邮箱和密码。' }}
       </p>
       <el-alert
         v-if="configError || error"
@@ -125,7 +138,7 @@ async function submit() {
           </el-input>
         </el-form-item>
         <el-form-item label="邮箱" prop="email">
-          <el-input v-model="form.email" autocomplete="username" placeholder="employee@example.com">
+          <el-input v-model="form.email" autocomplete="username" placeholder="工作邮箱">
             <template #prefix>
               <el-icon><Message /></el-icon>
             </template>
@@ -137,12 +150,21 @@ async function submit() {
             type="password"
             show-password
             autocomplete="current-password"
-            placeholder="demo-pass"
+            placeholder="密码"
           >
             <template #prefix>
               <el-icon><Lock /></el-icon>
             </template>
           </el-input>
+        </el-form-item>
+        <el-form-item v-if="needsOtp" label="动态验证码">
+          <el-input
+            v-model="form.otp"
+            maxlength="6"
+            inputmode="numeric"
+            autocomplete="one-time-code"
+            placeholder="6 位数字"
+          />
         </el-form-item>
         <el-form-item v-if="captchaUrl" label="验证码">
           <div class="captcha-row">
@@ -154,11 +176,7 @@ async function submit() {
           登录
         </el-button>
       </el-form>
-      <div class="demo">
-        <strong>演示账号</strong>
-        <p>员工：employee@example.com / demo-pass</p>
-        <p>主管：leader@example.com / demo-pass</p>
-      </div>
+      <component :is="MockAccountHint" v-if="MockAccountHint" />
     </section>
   </div>
 </template>
@@ -226,24 +244,6 @@ async function submit() {
 .captcha-row img {
   height: 40px;
   border-radius: 6px;
-}
-.demo {
-  margin-top: 24px;
-  padding: 12px 14px;
-  border: 1px dashed #d0d5dd;
-  border-radius: 10px;
-  background: #f8fafc;
-  color: #475467;
-  font-size: 13px;
-}
-.demo strong {
-  display: block;
-  margin-bottom: 6px;
-  color: #1c2430;
-}
-.demo p {
-  margin: 0;
-  line-height: 1.7;
 }
 @media (max-width: 800px) {
   .login {

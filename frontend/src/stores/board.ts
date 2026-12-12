@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia';
 import { ref } from 'vue';
-import { ApiError } from '@/api/errors';
+import { formatApiError } from '@/api/errors';
 import { fetchBoard } from '@/api/tasks';
 import type { BoardColumn, TaskDetail, TaskSummary } from '@/api/types';
 import { TASK_STATUSES } from '@/constants/task';
@@ -61,7 +61,7 @@ export const useBoardStore = defineStore('board', () => {
         })),
       );
     } catch (error) {
-      loadError.value = error instanceof ApiError ? error.message : '看板加载失败';
+      loadError.value = formatApiError(error, '看板加载失败');
     } finally {
       loading.value = false;
     }

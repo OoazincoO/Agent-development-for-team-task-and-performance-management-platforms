@@ -109,5 +109,6 @@ jobs:
       - name: Build
         env:
           VITE_MULTI_TENANT: "false"
-          VITE_DEFAULT_TENANT_CODE: demo
-        run: npm run build
+          VITE_DEFAULT_TENANT_CODE: ci-tenant
+          VITE_USE_MOCK: "false"
+        run: npm run build && node scripts/check-dist.mjs

@@ -1,6 +1,9 @@
 import { createRouter, createWebHistory } from 'vue-router';
 import { safeInternalPath } from './redirect';
+import { readCsrfToken } from '@/api/csrf';
 import { useAuthStore } from '@/stores/auth';
+
+let restoreAttempted = false;
 
 const router = createRouter({
   history: createWebHistory(),
@@ -30,7 +33,10 @@ const router = createRouter({
 
 router.beforeEach(async (to) => {
   const auth = useAuthStore();
-  if (!auth.accessToken) await auth.tryRefresh();
+  if (!auth.accessToken && !restoreAttempted && readCsrfToken()) {
+    restoreAttempted = true;
+    await auth.tryRefresh();
+  }
   if (to.meta.public) {
     if (to.path === '/login' && auth.accessToken) return safeInternalPath(to.query.redirect);
     return true;
