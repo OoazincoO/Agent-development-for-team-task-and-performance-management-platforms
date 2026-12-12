@@ -1,0 +1,44 @@
+package com.teamtask.aiassistant.security;
+
+import java.util.Set;
+
+public record UserPrincipal(
+        long userId,
+        long tenantId,
+        long deptId,
+        String role,
+        int scopeVer,
+        String name,
+        String dataScope,
+        Set<Long> visibleDeptIds,
+        Set<String> roles
+) {
+    public UserPrincipal(
+            long userId,
+            long tenantId,
+            long deptId,
+            String role,
+            int scopeVer,
+            String name,
+            String dataScope,
+            Set<Long> visibleDeptIds) {
+        this(userId, tenantId, deptId, role, scopeVer, name, dataScope, visibleDeptIds,
+                role == null || role.isBlank() ? Set.of() : Set.of(role));
+    }
+
+    public boolean hasRole(String candidate) {
+        return role != null && role.equals(candidate) || roles != null && roles.contains(candidate);
+    }
+
+    public UserPrincipal withVisibleDepts(Set<Long> visibleDeptIds) {
+        return new UserPrincipal(userId, tenantId, deptId, role, scopeVer, name, dataScope,
+                Set.copyOf(visibleDeptIds), roles);
+    }
+
+    public boolean deptVisible(Long deptId) {
+        if ("ALL".equals(dataScope)) {
+            return true;
+        }
+        return deptId != null && visibleDeptIds.contains(deptId);
+    }
+}

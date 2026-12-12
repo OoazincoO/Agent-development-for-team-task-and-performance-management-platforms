@@ -80,6 +80,22 @@ jobs:
         working-directory: llm-gateway
         run: mvn -B -ntp verify
 
+  ai-assistant:
+    name: ai-assistant
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+      - name: Verify ai-assistant
+        working-directory: ai-assistant
+        env:
+          DOCKER_API_VERSION: "1.44"
+        run: ./mvnw -B verify
+
   # backend / frontend 仍是占位，不要让当前骨架因为缺少 pom.xml 或 package.json 失败。
   #
   # backend:

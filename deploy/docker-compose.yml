@@ -14,6 +14,7 @@ services:
       - "${POSTGRES_PORT:-5432}:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
+      - ./postgres/init-ai-role.sql:/docker-entrypoint-initdb.d/01-ai-role.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
       interval: 5s
@@ -67,6 +68,29 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-local-demo-only}
     ports:
       - "${LLM_GATEWAY_PORT:-8081}:8081"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  ai-assistant:
+    build:
+      context: ../ai-assistant
+    image: teamtask/ai-assistant:local
+    environment:
+      SPRING_PROFILES_ACTIVE: local
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-teamtask}
+      SPRING_DATASOURCE_USERNAME: ai_rw
+      SPRING_DATASOURCE_PASSWORD: ${AI_DB_PASSWORD:-local-demo-only}
+      SPRING_FLYWAY_USER: ${POSTGRES_USER:-teamtask}
+      SPRING_FLYWAY_PASSWORD: ${POSTGRES_PASSWORD:-local-demo-only}
+      AI_DB_PASSWORD: ${AI_DB_PASSWORD:-local-demo-only}
+      AI_GATEWAY_MODE: mock
+      AI_BUSINESS_MODE: mock
+      AI_AUTH_MODE: hmac
+      AI_AUTH_HMAC_SECRET: ${AI_AUTH_HMAC_SECRET:-local-demo-only-auth-secret}
+      AI_DRAFT_KEY: ${AI_DRAFT_KEY:-MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=}
+    ports:
+      - "${AI_ASSISTANT_PORT:-8082}:8080"
     depends_on:
       postgres:
         condition: service_healthy

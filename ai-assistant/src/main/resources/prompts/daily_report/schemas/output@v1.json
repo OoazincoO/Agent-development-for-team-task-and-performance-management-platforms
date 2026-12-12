@@ -1,0 +1,91 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["done", "inProgress", "blockers", "planTomorrow", "hours", "summary"],
+  "properties": {
+    "done": {
+      "type": "array",
+      "maxItems": 20,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["text", "refs"],
+        "properties": {
+          "text": {"type": "string", "maxLength": 100},
+          "refs": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 8,
+            "items": {"type": "string", "pattern": "^A[0-9]+$"}
+          }
+        }
+      }
+    },
+    "inProgress": {
+      "type": "array",
+      "maxItems": 20,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["text", "refs"],
+        "properties": {
+          "text": {"type": "string", "maxLength": 100},
+          "refs": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 8,
+            "items": {"type": "string", "pattern": "^A[0-9]+$"}
+          }
+        }
+      }
+    },
+    "blockers": {
+      "type": "array",
+      "maxItems": 10,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["text", "refs"],
+        "properties": {
+          "text": {"type": "string", "maxLength": 100},
+          "refs": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 8,
+            "items": {"type": "string", "pattern": "^A[0-9]+$"}
+          }
+        }
+      }
+    },
+    "planTomorrow": {
+      "type": "array",
+      "maxItems": 5,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["text", "suggested"],
+        "properties": {
+          "text": {"type": "string", "maxLength": 100},
+          "taskRef": {"type": "string", "pattern": "^T-[0-9]+$"},
+          "suggested": {"const": true}
+        }
+      }
+    },
+    "hours": {
+      "type": "array",
+      "maxItems": 20,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["taskRef", "value", "needsConfirm"],
+        "properties": {
+          "taskRef": {"type": "string", "pattern": "^T-[0-9]+$"},
+          "value": {"type": "number", "minimum": 0, "maximum": 24, "multipleOf": 0.5},
+          "needsConfirm": {"type": "boolean"}
+        }
+      }
+    },
+    "summary": {"type": "string", "maxLength": 200}
+  }
+}
