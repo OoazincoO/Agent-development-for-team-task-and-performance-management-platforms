@@ -1,0 +1,14 @@
+app:
+  datasource:
+    app:
+      password: ${APP_DB_PASSWORD:local-demo-only}
+  crypto:
+    generate-if-missing: true
+  jwt:
+    generate-if-missing: true
+  refresh:
+    cookie-secure: false
+  bootstrap:
+    enabled: true
+  openapi:
+    public: true

@@ -36,6 +36,9 @@ def foundation_sql() -> str:
     override = os.environ.get("FOUNDATION_MIGRATION")
     if override:
         return Path(override).read_text(encoding="utf-8")
+    local = MIGRATION_DIR / "V1__tenant_org_user.sql"
+    if local.is_file():
+        return local.read_text(encoding="utf-8")
     completed = subprocess.run(
         ["git", "show", FOUNDATION_REF],
         cwd=REPO_ROOT,
@@ -56,6 +59,8 @@ def migration_sql(directory: Path | None = None) -> str:
     files = sorted(root.glob("V*.sql"))
     parts = ["-- V1 foundation\n", foundation_sql(), "\n"]
     for path in files:
+        if path.name == "V1__tenant_org_user.sql":
+            continue
         parts.append(f"-- {path.name}\n")
         parts.append(path.read_text(encoding="utf-8"))
         parts.append("\n")

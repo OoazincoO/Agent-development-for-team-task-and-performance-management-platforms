@@ -6,7 +6,7 @@
 
 | 路径 | 内容 |
 |---|---|
-| `backend/` | Spring Boot 3 / Java 21 模块化单体（占位） |
+| `backend/` | Spring Boot 3 / Java 21 模块化单体。当前包含账号、组织、多租户和 JWT 底座 |
 | `ai-assistant/` | AI 助手服务（占位）。提示词放在 `src/main/resources/prompts/` |
 | `llm-gateway/` | LLM 网关（Java 21 / Spring Boot 3）。默认 Mock，见该目录 README |
 | `frontend/` | Vue 3 + TypeScript + Vite + Element Plus + Pinia + ECharts + vue-draggable-plus（占位） |
@@ -23,7 +23,7 @@
 
 - 后端：Java 21、Spring Boot 3。业务核心按模块化单体起步，AI 助手与 LLM 网关独立部署
 - 前端：Vue 3、TypeScript、Vite、Element Plus、Pinia、ECharts、vue-draggable-plus
-- 数据与中间件：PostgreSQL 16（将启用 pgvector）、Redis、RabbitMQ
+- 数据与中间件：PostgreSQL 16（pgvector 镜像，迁移中启用 vector 扩展）、Redis、RabbitMQ
 - 模型访问：只经过 LLM 网关。真实 API Key 以 AES-GCM 加密存放在 `llmgw.model_credential`，不进入 Git；Base URL 必须来自部署白名单（默认 `https://api.deepseek.com`）
 - 评测：`eval/` 中的数据集与 Python 评分器
 - 持续集成：GitHub Actions（`.github/workflows/ci.yml`）

@@ -87,8 +87,12 @@ def _apply_migrations(admin_kwargs: dict[str, object]) -> None:
     """先应用 PR #7 的 V1，再按版本应用本 PR 的迁移。"""
     from rls_static_check import foundation_sql
 
-    files = sorted(MIGRATION_DIR.glob("V*.sql"))
-    if not files:
+    files = [
+        path
+        for path in sorted(MIGRATION_DIR.glob("V*.sql"))
+        if path.name != "V1__tenant_org_user.sql"
+    ]
+    if not (MIGRATION_DIR / "V1__tenant_org_user.sql").is_file() and not files:
         raise RuntimeError(f"no migrations in {MIGRATION_DIR}")
     foundation = Path("/tmp/V1__tenant_org_user.sql")
     foundation.write_text(foundation_sql(), encoding="utf-8")
