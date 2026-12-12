@@ -7,6 +7,7 @@ import com.teamtask.aiassistant.business.BusinessPorts.PersonalAccess;
 import com.teamtask.aiassistant.business.BusinessPorts.SimilarTaskSource;
 import com.teamtask.aiassistant.error.AiErrorCode;
 import com.teamtask.aiassistant.error.AiException;
+import com.teamtask.aiassistant.orchestrator.Deadline;
 import com.teamtask.aiassistant.security.DelegationToken;
 import com.teamtask.aiassistant.security.UserPrincipal;
 import com.teamtask.aiassistant.support.Hashes;
@@ -15,6 +16,12 @@ import com.teamtask.aiassistant.trace.TraceSession;
 import io.micrometer.core.instrument.MeterRegistry;
 import java.time.Duration;
 import java.util.List;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
@@ -30,7 +37,11 @@ public final class Tooling {
     public record ToolResult(JsonNode data, int rows, boolean truncated, String errorCode) {
     }
 
-    public record ToolContext(UserPrincipal user, DelegationToken token, String feature, TraceSession trace, String scenario) {
+    public record ToolContext(UserPrincipal user, DelegationToken token, String feature, TraceSession trace, String scenario,
+                             Deadline deadline) {
+        public ToolContext(UserPrincipal user, DelegationToken token, String feature, TraceSession trace, String scenario) {
+            this(user, token, feature, trace, scenario, null);
+        }
     }
 
     public interface ToolHandler {
@@ -101,6 +112,7 @@ public final class Tooling {
         private final SamplePolicy samplePolicy;
         private final Duration backoff;
         private final MeterRegistry meters;
+        private final ExecutorService calls = Executors.newVirtualThreadPerTaskExecutor();
 
         @Autowired
         public ToolExecutor(List<ToolHandler> handlers, ScopeGuard scopeGuard, SamplePolicy samplePolicy, MeterRegistry meters) {
@@ -123,6 +135,31 @@ public final class Tooling {
             }
             handler.validate(args);
             scopeGuard.check(ctx.user(), longOrNull(args, "deptId"), longOrNull(args, "memberId"));
+            if (ctx.deadline() == null) {
+                return runAttempts(name, args, ctx, handler);
+            }
+            long budget = ctx.deadline().remaining().toMillis();
+            Future<ToolResult> future = calls.submit(() -> runAttempts(name, args, ctx, handler));
+            try {
+                return future.get(Math.max(1, budget), TimeUnit.MILLISECONDS);
+            } catch (TimeoutException ex) {
+                future.cancel(true);
+                throw new AiException(AiErrorCode.TIMEOUT_TOTAL, "生成超时，请稍后重试或手动处理");
+            } catch (ExecutionException ex) {
+                if (ex.getCause() instanceof AiException ai) {
+                    throw ai;
+                }
+                if (ex.getCause() instanceof RuntimeException runtime) {
+                    throw runtime;
+                }
+                throw new AiException(AiErrorCode.UPSTREAM_UNAVAILABLE, "工具暂时不可用");
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+                throw new AiException(AiErrorCode.TIMEOUT_TOTAL, "生成超时，请稍后重试或手动处理");
+            }
+        }
+
+        private ToolResult runAttempts(String name, JsonNode args, ToolContext ctx, ToolHandler handler) {
             long started = System.nanoTime();
             RuntimeException last = null;
             for (int attempt = 0; attempt < 2; attempt++) {
@@ -138,6 +175,9 @@ public final class Tooling {
                     throw ex;
                 } catch (RuntimeException ex) {
                     last = ex;
+                    if (ctx.deadline() != null && ctx.deadline().expired()) {
+                        throw new AiException(AiErrorCode.TIMEOUT_TOTAL, "生成超时，请稍后重试或手动处理");
+                    }
                     if (attempt == 0) {
                         sleep();
                     }

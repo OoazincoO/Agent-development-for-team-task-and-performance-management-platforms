@@ -7,6 +7,7 @@ import com.teamtask.aiassistant.gateway.GatewayTypes.ModelRequest;
 import com.teamtask.aiassistant.gateway.GatewayTypes.StreamListener;
 import com.teamtask.aiassistant.gateway.LlmGatewayClient;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
@@ -24,22 +25,20 @@ public class GatewaySessions {
         this.gateway = gateway;
     }
 
-    public GatewayCompletion call(ModelRequest request, Duration total, Duration idle, StreamListener listener) {
+    public GatewayCompletion call(ModelRequest request, Instant deadline, Duration idle, StreamListener listener) {
         AtomicBoolean cancel = request.cancel();
         AtomicBoolean saw = new AtomicBoolean(false);
         AtomicLong last = new AtomicLong(System.nanoTime());
         AtomicReference<String> timeout = new AtomicReference<>();
-        long start = System.nanoTime();
         Thread watchdog = Thread.startVirtualThread(() -> {
             try {
                 while (timeout.get() == null && !cancel.get()) {
-                    long now = System.nanoTime();
-                    if (now - start > total.toNanos()) {
+                    if (Instant.now().isAfter(deadline)) {
                         timeout.compareAndSet(null, "TIMEOUT_TOTAL");
                         cancel.set(true);
                         return;
                     }
-                    if (saw.get() && now - last.get() > idle.toNanos()) {
+                    if (saw.get() && System.nanoTime() - last.get() > idle.toNanos()) {
                         timeout.compareAndSet(null, "TIMEOUT_IDLE");
                         cancel.set(true);
                         return;

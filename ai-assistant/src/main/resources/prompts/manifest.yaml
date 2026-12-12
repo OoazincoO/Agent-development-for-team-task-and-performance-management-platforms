@@ -1,0 +1,27 @@
+# 版本索引。#10 合入后会替换本文件并补齐其余功能的正文。
+# fewshot.jsonl 在合入前可以缺省，拆解和日报回退到 fewshot.md。
+assembly_order: [system, tools, fewshot, runtime, data, closing]
+common:
+  - version_id: _common.rules@v1
+    path: _common/rules@v1.md
+prompts:
+  - version_id: decompose.system@v1
+    short_id: decompose.v1
+    feature: DECOMPOSE
+    schema: decompose/schemas/output@v1.json
+    dir: decompose/v1
+    system: decompose/v1/system.md
+    user: decompose/v1/user.tmpl
+    fewshot: decompose/v1/fewshot.jsonl
+    fewshot_lite: decompose/v1/fewshot.lite.jsonl
+    fewshot_text: decompose/v1/fewshot.md
+  - version_id: daily_report.system@v1
+    short_id: daily_report.v1
+    feature: DAILY_REPORT
+    schema: daily_report/schemas/output@v1.json
+    dir: daily_report/v1
+    system: daily_report/v1/system.md
+    user: daily_report/v1/user.tmpl
+    fewshot: daily_report/v1/fewshot.jsonl
+    fewshot_lite: daily_report/v1/fewshot.lite.jsonl
+    fewshot_text: daily_report/v1/fewshot.md

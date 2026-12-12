@@ -20,6 +20,7 @@ import com.teamtask.aiassistant.guardrail.Guardrails.JsonArraySplitter;
 import com.teamtask.aiassistant.guardrail.Guardrails.PseudonymizerFactory;
 import com.teamtask.aiassistant.guardrail.Guardrails.SchemaValidator;
 import com.teamtask.aiassistant.orchestrator.RuleTemplates;
+import com.teamtask.aiassistant.prompt.PromptCatalog;
 import com.teamtask.aiassistant.prompt.PromptComposer;
 import com.teamtask.aiassistant.security.HmacTokens;
 import com.teamtask.aiassistant.security.UserPrincipal;
@@ -57,6 +58,26 @@ class LogicTest {
         assertTrue(parts.user().contains("实现日报导出 Excel"));
         String wire = parts.system() + "\n" + parts.user();
         assertTrue(wire.indexOf("【示例】") < wire.indexOf("实现日报导出 Excel"));
+        PromptCatalog catalog = new PromptCatalog();
+        assertEquals("decompose.system@v1", catalog.require("DECOMPOSE").versionId());
+        assertEquals("decompose.v1", catalog.require("DECOMPOSE").shortId());
+        assertEquals("daily_report.v1", catalog.require("DAILY_REPORT").shortId());
+        assertTrue(PromptCatalog.SHORT_IDS.containsAll(java.util.List.of(
+                "decompose.v1", "daily_report.v1", "risk_alert.v1", "efficiency_report.v1", "nlq.v1", "judge.v1")));
+        assertThrows(IllegalStateException.class, () -> PromptCatalog.failIfMissing("""
+                common:
+                  - version_id: _common.rules@v1
+                    path: _common/missing.md
+                prompts:
+                  - version_id: risk_alert.system@v1
+                    short_id: risk_alert.v1
+                    feature: RISK_ALERT
+                    schema: risk_alert/schemas/output@v1.json
+                    system: risk_alert/v1/system.md
+                    user: risk_alert/v1/user.tmpl
+                    fewshot: risk_alert/v1/fewshot.jsonl
+                    fewshot_lite: risk_alert/v1/fewshot.lite.jsonl
+                """, path -> java.util.Optional.empty()));
     }
 
     @Test

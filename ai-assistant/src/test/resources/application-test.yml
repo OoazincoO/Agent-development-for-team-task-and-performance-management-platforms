@@ -1,8 +1,23 @@
+spring:
+  datasource:
+    password: local-demo-only
+  flyway:
+    password: local-demo-only
+    placeholders:
+      aiRwPassword: local-demo-only
+      aiJobPassword: local-demo-only-job
+
 ai:
   security:
-    mode: hmac
     hmac-secret: local-demo-only-auth-secret
   draft-key: MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=
+  trace:
+    sink: jdbc
+  audit:
+    sink: memory
+  job:
+    enabled: false
+    password: local-demo-only-job
   gateway:
     mode: mock
     base-url: http://127.0.0.1:9

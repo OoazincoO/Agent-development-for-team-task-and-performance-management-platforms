@@ -1,7 +1,6 @@
 package com.teamtask.aiassistant.security;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.teamtask.aiassistant.config.AiProperties;
 import com.teamtask.aiassistant.error.AiErrorCode;
 import com.teamtask.aiassistant.error.AiException;
 import com.teamtask.aiassistant.support.Ids;
@@ -19,15 +18,15 @@ public class AuthFilter extends OncePerRequestFilter {
 
     public static final String PRINCIPAL = "ai.principal";
     public static final String TRACE_ID = "ai.traceId";
+    public static final String SUBJECT_TOKEN = "ai.subjectToken";
+    public static final String REQUEST_ID = "ai.requestId";
 
-    private final HmacTokens tokens;
-    private final AiProperties properties;
+    private final AccessTokenVerifier tokens;
     private final ObjectMapper mapper;
     private final Clock clock;
 
-    public AuthFilter(HmacTokens tokens, AiProperties properties, ObjectMapper mapper, Clock clock) {
+    public AuthFilter(AccessTokenVerifier tokens, ObjectMapper mapper, Clock clock) {
         this.tokens = tokens;
-        this.properties = properties;
         this.mapper = mapper;
         this.clock = clock;
     }
@@ -43,7 +42,9 @@ public class AuthFilter extends OncePerRequestFilter {
             throws java.io.IOException, jakarta.servlet.ServletException {
         String traceId = resolveTraceId(request);
         request.setAttribute(TRACE_ID, traceId);
+        request.setAttribute(REQUEST_ID, requestId(request, traceId));
         response.setHeader("X-Trace-Id", traceId);
+        response.setHeader("X-Request-Id", request.getAttribute(REQUEST_ID).toString());
         if (!request.getRequestURI().startsWith("/api/")) {
             chain.doFilter(request, response);
             return;
@@ -53,7 +54,9 @@ public class AuthFilter extends OncePerRequestFilter {
             if (header == null || !header.startsWith("Bearer ")) {
                 throw new AiException(AiErrorCode.UNAUTHORIZED, "未登录");
             }
-            UserPrincipal user = tokens.verify(header.substring(7).trim(), properties.getSecurity().getHmacSecret(), clock.instant());
+            String subjectToken = header.substring(7).trim();
+            UserPrincipal user = tokens.verify(subjectToken, clock.instant());
+            request.setAttribute(SUBJECT_TOKEN, subjectToken);
             rejectMismatch("X-Tenant-Id", request, user.tenantId());
             rejectMismatch("X-Dept-Id", request, user.deptId());
             request.setAttribute(PRINCIPAL, user);
@@ -77,6 +80,24 @@ public class AuthFilter extends OncePerRequestFilter {
     public static String traceId(HttpServletRequest request) {
         Object value = request.getAttribute(TRACE_ID);
         return value == null ? Ids.traceId() : value.toString();
+    }
+
+    public static String subjectToken(HttpServletRequest request) {
+        Object value = request.getAttribute(SUBJECT_TOKEN);
+        return value == null ? "" : value.toString();
+    }
+
+    public static String requestId(HttpServletRequest request) {
+        Object value = request.getAttribute(REQUEST_ID);
+        return value == null ? traceId(request) : value.toString();
+    }
+
+    private static String requestId(HttpServletRequest request, String traceId) {
+        String incoming = request.getHeader("X-Request-Id");
+        if (incoming != null && incoming.matches("[A-Za-z0-9._-]{1,64}")) {
+            return incoming;
+        }
+        return traceId;
     }
 
     private static void rejectMismatch(String header, HttpServletRequest request, long expected) {

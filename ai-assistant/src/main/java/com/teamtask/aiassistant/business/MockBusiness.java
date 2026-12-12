@@ -19,9 +19,12 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 public final class MockBusiness {
 
@@ -39,6 +42,14 @@ public final class MockBusiness {
 
         @Override
         public JsonNode getTask(DelegationToken token, long taskId, String scenario) {
+            if ("slow-tool-and-repair".equals(scenario)) {
+                try {
+                    Thread.sleep(800);
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                    throw new AiException(AiErrorCode.TIMEOUT_TOTAL, "生成超时，请稍后重试或手动处理");
+                }
+            }
             if ("forbidden".equals(scenario)) {
                 throw new AiException(AiErrorCode.FORBIDDEN_SCOPE, "你没有查看该范围数据的权限");
             }
@@ -130,13 +141,34 @@ public final class MockBusiness {
     public static class MockWrite implements BusinessWriteClient {
         private final ConcurrentHashMap<String, CommitResult> byKey = new ConcurrentHashMap<>();
         private final AtomicBoolean denyUndo = new AtomicBoolean();
+        private final AtomicInteger failWrites = new AtomicInteger();
+        private final List<String> idempotencyKeys = new CopyOnWriteArrayList<>();
 
         public void denyNextUndo() {
             denyUndo.set(true);
         }
 
+        public void failNextWrites(int count) {
+            failWrites.set(count);
+        }
+
+        public List<String> idempotencyKeys() {
+            return List.copyOf(idempotencyKeys);
+        }
+
+        private void beforeWrite(String idempotencyKey) {
+            if (TransactionSynchronizationManager.isActualTransactionActive()) {
+                throw new IllegalStateException("business call ran inside a transaction");
+            }
+            idempotencyKeys.add(idempotencyKey);
+            if (failWrites.getAndUpdate(current -> Math.max(0, current - 1)) > 0) {
+                throw new AiException(AiErrorCode.COMMIT_FAILED, "业务系统拒绝了这次写入");
+            }
+        }
+
         @Override
         public CommitResult createSubtasks(DelegationToken token, long parentId, JsonNode subtasks, String idempotencyKey, String traceId, long draftId) {
+            beforeWrite(idempotencyKey);
             return byKey.computeIfAbsent(idempotencyKey, key -> {
                 List<Long> ids = new ArrayList<>();
                 int n = Math.max(1, subtasks.size());
@@ -149,6 +181,7 @@ public final class MockBusiness {
 
         @Override
         public CommitResult saveDailyDraft(DelegationToken token, LocalDate date, JsonNode content, String idempotencyKey, String traceId, long draftId) {
+            beforeWrite(idempotencyKey);
             return byKey.computeIfAbsent(idempotencyKey, key -> new CommitResult(true, List.of(Ids.snowflake()), null));
         }
 

@@ -117,7 +117,7 @@ public class HttpLlmGatewayClient implements LlmGatewayClient {
         try {
             HttpRequest httpRequest = base(request.token(), request.feature(), request.promptVersion(), request.traceId())
                     .uri(URI.create(trim(properties.getGateway().getBaseUrl()) + "/v1/chat/completions/repair"))
-                    .timeout(Duration.ofSeconds(20))
+                    .timeout(request.callTimeout() == null ? Duration.ofSeconds(20) : request.callTimeout())
                     .POST(HttpRequest.BodyPublishers.ofString(mapper.writeValueAsString(body)))
                     .build();
             HttpResponse<String> response = http.send(httpRequest, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));

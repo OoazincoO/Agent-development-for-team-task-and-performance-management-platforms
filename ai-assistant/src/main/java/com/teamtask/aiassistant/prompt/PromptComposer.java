@@ -1,37 +1,55 @@
 package com.teamtask.aiassistant.prompt;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import java.nio.charset.StandardCharsets;
+import com.teamtask.aiassistant.prompt.PromptCatalog.Entry;
 import java.security.SecureRandom;
 import java.util.HexFormat;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 @Component
 public class PromptComposer {
 
-    private final String rules;
+    private static final String RULES_MARK = "{{> common_rules}}";
+
+    private final PromptCatalog catalog;
     private final String decomposePrefix;
     private final String dailyPrefix;
     private final String decomposeUser;
     private final String dailyUser;
     private final SecureRandom random = new SecureRandom();
 
-    public PromptComposer() {
-        this.rules = load("prompts/_common/rules@v1.md").strip();
+    @Autowired
+    public PromptComposer(PromptCatalog catalog) {
+        this.catalog = catalog;
+        String rules = catalog.commonRules();
+        Entry decompose = catalog.require("DECOMPOSE");
+        Entry daily = catalog.require("DAILY_REPORT");
         String tools = "可用工具：无。模型不得请求任何工具。";
         String ending = "输出要求：只输出一个 json 对象，不要使用 Markdown 代码块。";
-        this.decomposePrefix = String.join("\n\n", rules,
-                load("prompts/decompose/v1/system.md").strip(),
-                tools,
-                load("prompts/decompose/v1/fewshot.md").strip(),
-                ending);
-        this.dailyPrefix = String.join("\n\n", rules,
-                load("prompts/daily_report/v1/system.md").strip(),
-                tools,
-                load("prompts/daily_report/v1/fewshot.md").strip(),
-                ending);
-        this.decomposeUser = load("prompts/decompose/v1/user.tmpl");
-        this.dailyUser = load("prompts/daily_report/v1/user.tmpl");
+        this.decomposePrefix = String.join("\n\n", expand(decompose.system(), rules), tools, decompose.fewshot(), ending);
+        this.dailyPrefix = String.join("\n\n", expand(daily.system(), rules), tools, daily.fewshot(), ending);
+        this.decomposeUser = decompose.user();
+        this.dailyUser = daily.user();
+    }
+
+    public PromptComposer() {
+        this(new PromptCatalog());
+    }
+
+    public String versionId(String feature) {
+        return catalog.require(feature).versionId();
+    }
+
+    public String schemaClasspath(String feature) {
+        return catalog.require(feature).schemaClasspath();
+    }
+
+    private static String expand(String system, String rules) {
+        if (system.contains(RULES_MARK)) {
+            return system.replace(RULES_MARK, rules).strip();
+        }
+        return rules + "\n\n" + system.strip();
     }
 
     public PromptParts decompose(String taskJson, JsonNode similarItems, String today, String workdays) {
@@ -94,17 +112,6 @@ public class PromptComposer {
             }
             n++;
             from = at + 6;
-        }
-    }
-
-    private static String load(String path) {
-        try (var in = PromptComposer.class.getClassLoader().getResourceAsStream(path)) {
-            if (in == null) {
-                throw new IllegalStateException("缺少 Prompt " + path);
-            }
-            return new String(in.readAllBytes(), StandardCharsets.UTF_8);
-        } catch (java.io.IOException ex) {
-            throw new IllegalStateException(ex);
         }
     }
 

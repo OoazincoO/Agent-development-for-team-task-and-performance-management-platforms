@@ -38,7 +38,8 @@ public final class GatewayTypes {
             List<Violation> violations,
             DelegationToken token,
             String promptVersion,
-            String scenario
+            String scenario,
+            java.time.Duration callTimeout
     ) {
     }
 
