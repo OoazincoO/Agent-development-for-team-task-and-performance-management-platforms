@@ -1,0 +1,42 @@
+server:
+  port: ${LLM_GATEWAY_PORT:8081}
+  error:
+    include-message: never
+    include-binding-errors: never
+    include-exception: false
+
+spring:
+  application:
+    name: llm-gateway
+  autoconfigure:
+    exclude:
+      - org.springframework.boot.autoconfigure.jdbc.DataSourceAutoConfiguration
+      - org.springframework.boot.autoconfigure.jdbc.DataSourceTransactionManagerAutoConfiguration
+      - org.springframework.boot.autoconfigure.flyway.FlywayAutoConfiguration
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      show-details: always
+
+llmgw:
+  upstream: ${LLM_GATEWAY_UPSTREAM:mock}
+  call-mode: ${LLM_GATEWAY_CALL_MODE:LIVE}
+  auth-mode: ${LLM_GATEWAY_AUTH_MODE:dev}
+  master-key: ${LLM_GATEWAY_MASTER_KEY:}
+  master-key-id: ${LLM_GATEWAY_MASTER_KEY_ID:local}
+  routing-location: classpath:config/model-routing.yaml
+  retry-backoff-millis: ${LLM_GATEWAY_RETRY_BACKOFF_MS:500}
+  upstream-timeout-ms: ${LLM_GATEWAY_UPSTREAM_TIMEOUT_MS:30000}
+  default-base-url: ${DEEPSEEK_BASE_URL:https://api.deepseek.com}
+  base-url-allowlist: ${LLM_GATEWAY_BASE_URL_ALLOWLIST:https://api.deepseek.com}
+
+logging:
+  level:
+    com.teamtask.llmgw: INFO
