@@ -17,9 +17,9 @@ class CredentialServiceWriteScopeTest {
         @SuppressWarnings("unchecked")
         ObjectProvider<PlatformTransactionManager> transactions = mock(ObjectProvider.class);
         CredentialService service = new CredentialService(
-                repository, null, null, null, null, null, null, transactions);
+                repository, null, null, null, null, null, null, transactions, new InMemoryCredentialAudit());
 
-        assertThatThrownBy(() -> service.save(2L, "https://api.deepseek.com", "sk-test-not-a-real-key-abcd", 1L))
+        assertThatThrownBy(() -> service.save(2L, "https://api.deepseek.com", "sk-test-not-a-real-key-abcd", 1L, 1L))
                 .isInstanceOf(GatewayException.class)
                 .satisfies(error -> {
                     GatewayException gateway = (GatewayException) error;

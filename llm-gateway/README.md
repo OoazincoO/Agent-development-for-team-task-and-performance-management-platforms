@@ -10,8 +10,10 @@ LLM 网关的可运行骨架。技术栈与业务后端一致：Java 21、Spring
 
 ```bash
 mvn -B verify
-mvn spring-boot:run
+SPRING_PROFILES_ACTIVE=local mvn spring-boot:run
 ```
+
+`local` / `test` profile 才允许 `auth-mode=dev`（见 `application-local.yml`）。默认 profile 或不写 `LLM_GATEWAY_AUTH_MODE` 时进程拒绝启动。
 
 服务监听 `8081`。
 
@@ -29,7 +31,7 @@ curl -N localhost:8081/v1/chat/completions \
 
 `model` 只能填逻辑名 `chat`、`reasoner`，或 `feature-default`（按 `X-AI-Feature` 取档位）。具体型号只出现在 `config/model-routing.yaml` 和响应头 `X-Model-Final`（例如 `chat:deepseek-flash`）。对话档请求体会显式带 `thinking.type=disabled`。
 
-开发态鉴权：没有 `Authorization` 时按租户 `1` 放行，方便本地冒烟。管理接口要求请求头 `X-Actor-Role: PLATFORM_ADMIN`。这不是生产鉴权，见下方「尚未完成」。
+开发态鉴权只在 `local` / `test` profile 可用。对话接口没有 `Authorization` 时按租户 `1` 放行。管理接口要求 `X-Actor-Role: PLATFORM_ADMIN`，凭证写入的 `updated_by` 取 `Authorization: Bearer dev:<租户>:<部门>:<用户>:USER` 里的用户，请求体里的 `updated_by` 会被忽略。
 
 ## Mock 与真实调用
 
@@ -48,17 +50,18 @@ Mock 模式下用户消息包含 `MOCK_INVALID_JSON` 且带 `metadata.schema_id`
 ```bash
 export LLM_GATEWAY_MASTER_KEY="$(openssl rand -base64 32)"
 export LLM_GATEWAY_UPSTREAM=deepseek
-export SPRING_PROFILES_ACTIVE=postgres
+export SPRING_PROFILES_ACTIVE=local,postgres
 mvn spring-boot:run
 ```
 
-然后由 `PLATFORM_ADMIN` 调用：
+`local` 与 `postgres` 要同时打开：`postgres` 才落库，`local` 才允许当前的 dev 鉴权。然后由 `PLATFORM_ADMIN` 调用。操作者来自令牌，不看来自体里的 `updated_by`：
 
 ```bash
 curl -s -X PUT localhost:8081/admin/v1/model-settings/credential \
   -H 'content-type: application/json' \
   -H 'X-Actor-Role: PLATFORM_ADMIN' \
-  -d '{"base_url":"https://api.deepseek.com","api_key":"<只在这次请求里出现>","updated_by":1}'
+  -H 'Authorization: Bearer dev:1:-:42:USER' \
+  -d '{"base_url":"https://api.deepseek.com","api_key":"<只在这次请求里出现>"}'
 ```
 
 接口只回 `credential_id` 和掩码 `****` + 末 4 位，不回明文、密文或指纹。这个写接口只写入平台默认 Key（`tenant_id` 为空）。请求体或查询参数里带上其他 `tenant_id` / `scope` 会返回 400 `CREDENTIAL_SCOPE_NOT_ALLOWED`，不会新建或覆盖别的凭证。出站 HTTP 客户端固定 `Redirect.NEVER`，3xx 当作错误，不会跟着跳转把凭证再发出去。Mock 上游时，保存前的校验是桩：`sk-invalid…` 视为认证失败并保留旧 Key，`sk-nobalance…` 视为余额不足。`LLM_GATEWAY_UPSTREAM=deepseek` 时，保存前改为请求白名单内的 `GET /v1/models`。校验失败不会覆盖旧 Key。保存成功后进程内配置版本 `model_config_version` 加 1，下一次请求即用新 Key，不必重启。
@@ -80,6 +83,7 @@ curl -s -X PUT localhost:8081/admin/v1/model-settings/tiers/chat \
 
 - Flyway 历史表是 `llmgw.flyway_history_llmgw`（`spring.flyway.default-schema=llmgw`、`spring.flyway.table=flyway_history_llmgw`），不使用默认的 `flyway_schema_history`，因此可以和后端底座的 `public.flyway_schema_history` 写在同一个库里。
 - `llmgw.model_credential`：`tenant_id` 为空表示平台默认。API Key 用每行独立的 DEK 做 AES-256-GCM，DEK 再用环境变量里的主密钥包一层。`dek_ciphertext` 的前 12 字节是 DEK 的 GCM IV（设计表没有单独的 `dek_iv` 列）。
+- 凭证新增、更换、吊销、校验失败都经 `CredentialAudit.append` 写审计。postgres profile 调用已合入的 `audit.append_audit_log`（backend `V200`），调用前 `set_config('app.tenant_id', 操作者租户, true)`。detail 只有 `key_last4`。`V2__grant_llmgw_audit_append.sql` 在角色 `llmgw_rw` 和该函数都已存在时授予 `EXECUTE`，不授予审计表读写。角色要在 Flyway 事务外预先创建。
 - `llmgw.model_setting`：配置版本。
 - `obs.llm_usage`：本版是非分区表，字段按可观测文档 Q6 命名。不存 Key 明文、指纹或末四位。不设 `mode` 列；降级看 `degrade_reason`。
 

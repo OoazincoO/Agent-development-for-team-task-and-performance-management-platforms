@@ -1,5 +1,6 @@
 package com.teamtask.llmgw.web;
 
+import com.teamtask.llmgw.credential.CredentialAuditEvent;
 import com.teamtask.llmgw.credential.CredentialService;
 import com.teamtask.llmgw.usage.LlmUsageRecord;
 import org.junit.jupiter.api.Test;
@@ -93,6 +94,7 @@ class GatewayApiTest extends GatewayWebTest {
         mockMvc.perform(put("/admin/v1/model-settings/tiers/chat")
                         .contentType(MediaType.APPLICATION_JSON)
                         .header("X-Actor-Role", "PLATFORM_ADMIN")
+                        .header("Authorization", "Bearer dev:1:-:42:USER")
                         .content("{\"model\":\"deepseek-v4-pro\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.model_config_version").value(2))
@@ -200,6 +202,7 @@ class GatewayApiTest extends GatewayWebTest {
         String saved = mockMvc.perform(put("/admin/v1/model-settings/credential")
                         .contentType(MediaType.APPLICATION_JSON)
                         .header("X-Actor-Role", "PLATFORM_ADMIN")
+                        .header("Authorization", "Bearer dev:1:-:42:USER")
                         .content("""
                                 {"base_url":"https://api.deepseek.com","api_key":"%s","updated_by":7}
                                 """.formatted(KEY)))
@@ -211,7 +214,8 @@ class GatewayApiTest extends GatewayWebTest {
         assertThat(saved).contains("credential_id");
 
         String view = mockMvc.perform(get("/admin/v1/model-settings/credential")
-                        .header("X-Actor-Role", "PLATFORM_ADMIN"))
+                        .header("X-Actor-Role", "PLATFORM_ADMIN")
+                        .header("Authorization", "Bearer dev:1:-:42:USER"))
                 .andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString();
         assertThat(view).doesNotContain(KEY);
@@ -223,6 +227,7 @@ class GatewayApiTest extends GatewayWebTest {
         mockMvc.perform(put("/admin/v1/model-settings/credential")
                         .contentType(MediaType.APPLICATION_JSON)
                         .header("X-Actor-Role", "PLATFORM_ADMIN")
+                        .header("Authorization", "Bearer dev:1:-:42:USER")
                         .content("""
                                 {"base_url":"https://api.deepseek.com","api_key":"sk-invalid-other-wxyz","updated_by":7}
                                 """))
@@ -240,6 +245,7 @@ class GatewayApiTest extends GatewayWebTest {
         mockMvc.perform(put("/admin/v1/model-settings/credential")
                         .contentType(MediaType.APPLICATION_JSON)
                         .header("X-Actor-Role", "PLATFORM_ADMIN")
+                        .header("Authorization", "Bearer dev:1:-:42:USER")
                         .content("""
                                 {"base_url":"https://evil.example","api_key":"%s","updated_by":1}
                                 """.formatted(KEY)))
@@ -253,6 +259,7 @@ class GatewayApiTest extends GatewayWebTest {
         mockMvc.perform(put("/admin/v1/model-settings/credential")
                         .contentType(MediaType.APPLICATION_JSON)
                         .header("X-Actor-Role", "PLATFORM_ADMIN")
+                        .header("Authorization", "Bearer dev:1:-:42:USER")
                         .content("""
                                 {"base_url":"https://api.deepseek.com","api_key":"%s","updated_by":1}
                                 """.formatted(KEY)))
@@ -263,6 +270,7 @@ class GatewayApiTest extends GatewayWebTest {
         mockMvc.perform(put("/admin/v1/model-settings/credential")
                         .contentType(MediaType.APPLICATION_JSON)
                         .header("X-Actor-Role", "PLATFORM_ADMIN")
+                        .header("Authorization", "Bearer dev:1:-:42:USER")
                         .content("""
                                 {"tenant_id":2,"base_url":"https://api.deepseek.com","api_key":"sk-test-not-a-real-key-wxyz","updated_by":1}
                                 """))
@@ -271,6 +279,7 @@ class GatewayApiTest extends GatewayWebTest {
         mockMvc.perform(put("/admin/v1/model-settings/credential")
                         .contentType(MediaType.APPLICATION_JSON)
                         .header("X-Actor-Role", "PLATFORM_ADMIN")
+                        .header("Authorization", "Bearer dev:1:-:42:USER")
                         .content("""
                                 {"scope":"tenant:9","base_url":"https://api.deepseek.com","api_key":"sk-test-not-a-real-key-wxyz","updated_by":1}
                                 """))
@@ -279,6 +288,7 @@ class GatewayApiTest extends GatewayWebTest {
         mockMvc.perform(put("/admin/v1/model-settings/credential?tenant_id=2")
                         .contentType(MediaType.APPLICATION_JSON)
                         .header("X-Actor-Role", "PLATFORM_ADMIN")
+                        .header("Authorization", "Bearer dev:1:-:42:USER")
                         .content("""
                                 {"base_url":"https://api.deepseek.com","api_key":"sk-test-not-a-real-key-wxyz","updated_by":1}
                                 """))
@@ -291,6 +301,64 @@ class GatewayApiTest extends GatewayWebTest {
     }
 
     @Test
+    void credentialChangesAreAuditedWithLast4AndAuthenticatedActor() throws Exception {
+        String created = mockMvc.perform(put("/admin/v1/model-settings/credential")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .header("X-Actor-Role", "PLATFORM_ADMIN")
+                        .header("Authorization", "Bearer dev:1:-:42:USER")
+                        .content("""
+                                {"base_url":"https://api.deepseek.com","api_key":"%s","updated_by":999}
+                                """.formatted(KEY)))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        assertThat(created).contains("\"updated_by\":42");
+        assertThat(created).doesNotContain("999");
+
+        mockMvc.perform(put("/admin/v1/model-settings/credential")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .header("X-Actor-Role", "PLATFORM_ADMIN")
+                        .header("Authorization", "Bearer dev:1:-:42:USER")
+                        .content("""
+                                {"base_url":"https://api.deepseek.com","api_key":"sk-test-not-a-real-key-wxyz","updated_by":999}
+                                """))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(put("/admin/v1/model-settings/credential")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .header("X-Actor-Role", "PLATFORM_ADMIN")
+                        .header("Authorization", "Bearer dev:1:-:42:USER")
+                        .content("""
+                                {"base_url":"https://api.deepseek.com","api_key":"sk-invalid-other-zzzz","updated_by":999}
+                                """))
+                .andExpect(status().isUnprocessableEntity());
+
+        mockMvc.perform(post("/admin/v1/model-settings/credential/revoke")
+                        .header("X-Actor-Role", "PLATFORM_ADMIN")
+                        .header("Authorization", "Bearer dev:1:-:42:USER"))
+                .andExpect(status().isOk());
+
+        assertThat(credentialAudit.events()).extracting(CredentialAuditEvent::action).containsExactly(
+                CredentialAuditEvent.CREATED,
+                CredentialAuditEvent.REPLACED,
+                CredentialAuditEvent.VERIFY_FAILED,
+                CredentialAuditEvent.REVOKED);
+        assertThat(credentialAudit.events()).allSatisfy(event -> {
+            assertThat(event.actorUserId()).isEqualTo(42L);
+            assertThat(event.tenantId()).isEqualTo(1L);
+            assertThat(event.detailJson()).doesNotContain(KEY);
+            assertThat(event.detailJson()).doesNotContain("sk-test-not-a-real-key-wxyz");
+            assertThat(event.detailJson()).doesNotContain("sk-invalid-other-zzzz");
+            assertThat(event.detailJson()).doesNotContain("ciphertext");
+            assertThat(event.detailJson()).doesNotContain("fingerprint");
+            assertThat(event.keyLast4()).hasSize(4);
+        });
+        assertThat(credentialAudit.events().get(0).detailJson()).isEqualTo("{\"key_last4\":\"abcd\"}");
+        assertThat(credentialAudit.events().get(1).detailJson()).isEqualTo("{\"key_last4\":\"wxyz\"}");
+        assertThat(credentialAudit.events().get(2).detailJson()).isEqualTo("{\"key_last4\":\"zzzz\"}");
+        assertThat(credentialAudit.events().get(3).detailJson()).isEqualTo("{\"key_last4\":\"wxyz\"}");
+    }
+
+    @Test
     void identityMismatchDoesNotCallTheModel() throws Exception {
         mockMvc.perform(post("/v1/chat/completions")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -300,7 +368,7 @@ class GatewayApiTest extends GatewayWebTest {
                         .content("""
                                 {"model":"chat","messages":[{"role":"user","content":"hi"}]}
                                 """))
-                .andExpect(status().isForbidden())
+                .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("IDENTITY_MISMATCH"));
         assertThat(usage.findAll()).singleElement().satisfies(row -> {
             assertThat(row.status()).isEqualTo("REJECTED");

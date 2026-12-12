@@ -27,10 +27,12 @@ public class CredentialService {
     private final GatewayProperties properties;
     private final UpstreamHealth upstreamHealth;
     private final ObjectProvider<PlatformTransactionManager> transactions;
+    private final CredentialAudit audit;
 
     public CredentialService(ModelCredentialRepository repository, EnvelopeCipher cipher, MasterKeys masterKeys,
                              CredentialVerifier verifier, RuntimeSettings settings, GatewayProperties properties,
-                             UpstreamHealth upstreamHealth, ObjectProvider<PlatformTransactionManager> transactions) {
+                             UpstreamHealth upstreamHealth, ObjectProvider<PlatformTransactionManager> transactions,
+                             CredentialAudit audit) {
         this.repository = repository;
         this.cipher = cipher;
         this.masterKeys = masterKeys;
@@ -39,29 +41,37 @@ public class CredentialService {
         this.properties = properties;
         this.upstreamHealth = upstreamHealth;
         this.transactions = transactions;
+        this.audit = audit;
     }
 
-    public Map<String, Object> save(Long tenantId, String baseUrl, String apiKey, long updatedBy) {
+    public Map<String, Object> save(Long tenantId, String baseUrl, String apiKey, long actorUserId, long actorTenantId) {
         CredentialWriteScope.requirePlatformDefault(tenantId, null);
-        PlatformTransactionManager manager = transactions.getIfAvailable();
-        if (manager == null) {
-            return saveInStore(tenantId, baseUrl, apiKey, updatedBy);
-        }
-        return new TransactionTemplate(manager).execute(status -> saveInStore(tenantId, baseUrl, apiKey, updatedBy));
-    }
-
-    private Map<String, Object> saveInStore(Long tenantId, String baseUrl, String apiKey, long updatedBy) {
         masterKeys.require();
         BaseUrls.requireAllowed(baseUrl, properties.getBaseUrlAllowlist());
         VerificationResult result = verifier.verify(apiKey, BaseUrls.normalize(baseUrl), settings.document().modelAllowlist());
         if (!result.ok()) {
+            audit.append(new CredentialAuditEvent(
+                    CredentialAuditEvent.VERIFY_FAILED, "FAILURE", actorUserId, actorTenantId,
+                    EnvelopeCipher.last4(apiKey), null, null, null));
             throw new GatewayException(422, "CREDENTIAL_VERIFY_FAILED", "凭证校验失败，仍使用旧 Key",
                     null, Map.of("reason", result.reason()));
         }
+        PlatformTransactionManager manager = transactions.getIfAvailable();
+        if (manager == null) {
+            return saveInStore(baseUrl, apiKey, actorUserId, actorTenantId);
+        }
+        return new TransactionTemplate(manager).execute(status -> saveInStore(baseUrl, apiKey, actorUserId, actorTenantId));
+    }
+
+    private Map<String, Object> saveInStore(String baseUrl, String apiKey, long actorUserId, long actorTenantId) {
+        boolean replacing = repository.findPlatformDefault().isPresent();
         EncryptedSecret secret = cipher.encrypt(masterKeys.require(), masterKeys.id(), apiKey);
-        ModelCredential stored = repository.upsertActive(null, BaseUrls.normalize(baseUrl), secret, updatedBy);
+        ModelCredential stored = repository.upsertActive(null, BaseUrls.normalize(baseUrl), secret, actorUserId);
         upstreamHealth.clear();
-        int version = settings.bump("credential", updatedBy);
+        int version = settings.bump("credential", actorUserId);
+        audit.append(new CredentialAuditEvent(
+                replacing ? CredentialAuditEvent.REPLACED : CredentialAuditEvent.CREATED,
+                "SUCCESS", actorUserId, actorTenantId, secret.keyLast4(), stored.id(), null, null));
         return view(stored, version);
     }
 
@@ -71,12 +81,15 @@ public class CredentialService {
                 .orElseThrow(() -> new GatewayException(404, "CREDENTIAL_NOT_FOUND", "没有平台默认凭证"));
     }
 
-    public Map<String, Object> revokePlatform(long updatedBy) {
+    public Map<String, Object> revokePlatform(long actorUserId, long actorTenantId) {
         ModelCredential row = repository.findPlatformDefault()
                 .orElseThrow(() -> new GatewayException(404, "CREDENTIAL_NOT_FOUND", "没有平台默认凭证"));
+        String last4 = row.keyLast4();
         repository.revoke(row.id());
-        int version = settings.bump("revoke", updatedBy);
+        int version = settings.bump("revoke", actorUserId);
         upstreamHealth.block("KEY_REVOKED");
+        audit.append(new CredentialAuditEvent(
+                CredentialAuditEvent.REVOKED, "SUCCESS", actorUserId, actorTenantId, last4, row.id(), null, null));
         return Map.of(
                 "credential_id", row.id(),
                 "status", "REVOKED",

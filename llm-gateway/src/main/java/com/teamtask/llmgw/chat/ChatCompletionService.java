@@ -220,7 +220,7 @@ public class ChatCompletionService {
         if (caller.identityMismatch()) {
             record(caller, plan, plan.primary(), null, 0, started, startedNanos, List.of(), 0, null, null, false,
                     null, "IDENTITY_MISMATCH", "REJECTED", false);
-            throw new GatewayException(403, "IDENTITY_MISMATCH", "租户或部门与令牌不一致");
+            throw new GatewayException(400, "IDENTITY_MISMATCH", "租户或部门与令牌不一致");
         }
         if (caller.triggerForbidden()) {
             record(caller, plan, plan.primary(), null, 0, started, startedNanos, List.of(), 0, null, null, false,

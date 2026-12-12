@@ -11,6 +11,7 @@ import org.springframework.boot.ApplicationRunner;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Profile;
+import org.springframework.core.env.Environment;
 
 import javax.sql.DataSource;
 import java.time.Clock;
@@ -40,6 +41,12 @@ public class GatewayInfrastructure {
     }
 
     @Bean
+    String authModeGuard(Environment environment, GatewayProperties properties) {
+        AuthModeGuard.verify(environment.getActiveProfiles(), properties.getAuthMode());
+        return "auth-mode-checked";
+    }
+
+    @Bean
     ApplicationRunner startupChecks(GatewayProperties properties) {
         return args -> {
             if (!Set.of("mock", "deepseek").contains(properties.getUpstream().toLowerCase())) {
@@ -47,9 +54,6 @@ public class GatewayInfrastructure {
             }
             if (!Set.of("LIVE", "RECORD", "REPLAY_STRICT", "REPLAY_FIRST").contains(properties.getCallMode())) {
                 throw new IllegalStateException("LLM_GATEWAY_CALL_MODE 无效");
-            }
-            if ("dev".equalsIgnoreCase(properties.getAuthMode())) {
-                log.warn("auth-mode=dev：管理接口只看 X-Actor-Role，不能用于生产");
             }
             if (!properties.liveUpstream()) {
                 log.warn("upstream=mock：返回模拟补全。录入凭证并把 LLM_GATEWAY_UPSTREAM 改为 deepseek 后才会真实调用");
