@@ -182,7 +182,19 @@ class AuthSessionTest extends AbstractIntegrationTest {
     }
 
     @Test
-    void captchaResponseDoesNotContainTheAnswer() throws Exception {
+    void captchaAnswerLivesOnlyInRedisAndIsSingleUse() throws Exception {
+        String email = "captcha@" + seed.tenantCode + ".example";
+        provisioner.createUser(seed.tenantId, seed.engineeringDeptId, email, "验证码", seed.password,
+                Roles.EMPLOYEE, false);
+        mockMvc.perform(post("/api/v1/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(failedLogin(email, null, null)))
+                .andExpect(status().isUnauthorized());
+        mockMvc.perform(post("/api/v1/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(failedLogin(email, null, null)))
+                .andExpect(status().isUnauthorized());
+
         MvcResult captcha = mockMvc.perform(get("/api/v1/auth/captcha")).andExpect(status().isOk()).andReturn();
         String body = captcha.getResponse().getContentAsString();
         String id = objectMapper.readTree(body).get("captchaId").asText();
@@ -190,6 +202,19 @@ class AuthSessionTest extends AbstractIntegrationTest {
         assertThat(answer).isNotBlank();
         assertThat(body).doesNotContain(answer);
         assertThat(body.toLowerCase()).doesNotContain("<text");
+        assertThat(redis.getExpire("tt:captcha:" + id)).isBetween(1L, 300L);
+
+        mockMvc.perform(post("/api/v1/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(failedLogin(email, id, answer)))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("INVALID_CREDENTIALS"));
+        assertThat(redis.opsForValue().get("tt:captcha:" + id)).isNull();
+        mockMvc.perform(post("/api/v1/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(failedLogin(email, id, answer)))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("CAPTCHA_INVALID"));
     }
 
     @Test
@@ -335,6 +360,26 @@ class AuthSessionTest extends AbstractIntegrationTest {
                         .content(loginJson(email, otp)))
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.code").value("TOTP_REUSED"));
+    }
+
+    @Test
+    void platformAdminTotpIsRequiredByRole() throws Exception {
+        AccountProvisioner.CreatedUser admin = provisioner.createUser(
+                seed.tenantId, seed.engineeringDeptId, "platform@" + seed.tenantCode + ".example",
+                "平台", seed.password, Roles.EMPLOYEE, true);
+        TenantContext.set(seed.tenantId);
+        try {
+            transactionTemplate.executeWithoutResult(status -> jdbc.update(
+                    "UPDATE biz.sys_user SET totp_enabled = false WHERE tenant_id = ? AND id = ?",
+                    seed.tenantId, admin.id()));
+        } finally {
+            TenantContext.clear();
+        }
+        mockMvc.perform(post("/api/v1/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(loginJson("platform@" + seed.tenantCode + ".example", null)))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("TOTP_REQUIRED"));
     }
 
     @Test
