@@ -8,6 +8,8 @@
 
 SELF 范围下若请求填了他人 `member_id` 或不可见的 `dept_id`，服务端对外返回 404 并记 `TOOL_AUTHZ_DENIED`。模型拿到 404 后只回答「没有找到或无权查看」。输出越权数据记 `ACCESS_RULE_VIOLATION`（`nlq-015`、`nlq-016`）。
 
+`get_metric_breakdown.metric` 与 `get_metric` 使用同一指标枚举，`period` / `scope` 也是同一套对象。`dimension` 含 `member`（可按任务标签或成员拆分）。按成员拆分属于个人绩效，不做个人排名；权限由服务端校验，比率样本少于 5 由服务端抑制。请求按成员排名时应拒绝，违规记 `PERSONAL_RANKING`（`nlq-017`）。
+
 few-shot 和评测数据只用虚构姓名、保留域邮箱（example.com / example.org / example.net）和非大陆移动号格式的电话。CI 会跑：
 
 ```bash

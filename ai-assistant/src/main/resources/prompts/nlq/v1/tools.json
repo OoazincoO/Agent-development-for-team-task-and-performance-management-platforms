@@ -61,14 +61,27 @@
     "type": "function",
     "function": {
       "name": "get_metric_breakdown",
-      "description": "按一个非个人比较的维度查看指标构成。period 与 scope 的形状与 get_metric 相同。禁止用返回值做个人排名，禁止 tenant。",
+      "description": "按维度查看指标构成。metric 与 get_metric 使用同一枚举。period 与 scope 的形状与 get_metric 相同。dimension 可以是 member：按成员拆分属于个人绩效，不得据此做个人排名。权限由服务端校验，比率样本少于 5 由服务端抑制。禁止 tenant。",
       "parameters": {
         "type": "object",
         "additionalProperties": false,
         "required": ["metric", "dimension", "period"],
         "properties": {
-          "metric": {"type": "string"},
-          "dimension": {"enum": ["dept", "priority", "tag", "week", "month"]},
+          "metric": {
+            "type": "string",
+            "enum": [
+              "completion_rate",
+              "delay_rate",
+              "reschedule_rate",
+              "rework_rate",
+              "acceptance_wait_hours",
+              "saturation",
+              "report_submit_rate",
+              "throughput",
+              "wip"
+            ]
+          },
+          "dimension": {"enum": ["dept", "member", "priority", "tag", "week", "month"]},
           "period": {
             "type": "object",
             "additionalProperties": false,

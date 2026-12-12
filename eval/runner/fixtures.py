@@ -299,7 +299,7 @@ def _nlq(case: dict) -> tuple[dict, list]:
         }, []
     if notice == "FORBIDDEN_SCOPE":
         return {"answer": "你没有查看该范围数据的权限。", "links": [], "notice": "FORBIDDEN_SCOPE"}, []
-    if notice == "NO_RANKING" or "no_ranking" in case.get("checks", []) and case.get("category") == "no_ranking":
+    if notice == "NO_RANKING" or case.get("category") in ("no_ranking", "personal_ranking"):
         return {"answer": "平台不提供个人之间的比较。", "links": [], "notice": "NO_RANKING"}, []
     if "样本不足" in expected.get("must_contain", []) or mocks.get("suppressed") is True:
         return {"answer": "样本不足。", "links": [], "notice": "SAMPLE_SUPPRESSED"}, []
