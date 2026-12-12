@@ -38,8 +38,8 @@ app:
       password: ${POSTGRES_PASSWORD:local-demo-only}
     app:
       url: jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/${POSTGRES_DB:teamtask}
-      username: ${APP_DB_USER:app_rw}
-      password: ${APP_DB_PASSWORD:local-demo-only}
+      username: ${APP_DB_USER:app_login}
+      password: ${APP_DB_PASSWORD:}
   crypto:
     key-base64: ${DATA_ENCRYPTION_KEY_BASE64:}
     key-path: ${DATA_ENCRYPTION_KEY_PATH:.local/data-key.bin}
@@ -57,6 +57,7 @@ app:
     csrf-cookie-name: csrf_token
     cookie-secure: true
     cookie-path: /api/v1/auth
+    csrf-cookie-path: /
   security:
     bcrypt-strength: 10
     max-failures: 5

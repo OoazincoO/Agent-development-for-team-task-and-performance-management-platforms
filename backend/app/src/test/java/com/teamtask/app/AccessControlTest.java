@@ -1,6 +1,7 @@
 package com.teamtask.app;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.teamtask.common.audit.AuditSink;
 import com.teamtask.common.security.Roles;
 import com.teamtask.common.tenant.TenantContext;
 import com.teamtask.user.AccountProvisioner;
@@ -31,6 +32,8 @@ class AccessControlTest extends AbstractIntegrationTest {
     private AccountProvisioner provisioner;
     @Autowired
     private JdbcTemplate jdbc;
+    @Autowired
+    private AuditSink audit;
     @Autowired
     private TransactionTemplate transactionTemplate;
 
@@ -100,23 +103,29 @@ class AccessControlTest extends AbstractIntegrationTest {
                 .andExpect(jsonPath("$.code").value("FORBIDDEN"));
         mockMvc.perform(get("/api/v1/users/" + mutable.salesId).header("Authorization", "Bearer " + leader))
                 .andExpect(status().isNotFound());
-
-        MvcResult first = mockMvc.perform(post("/api/v1/users/" + victim.id() + "/disable")
+        mockMvc.perform(post("/api/v1/users/" + mutable.engineerId + "/disable")
                         .header("Authorization", "Bearer " + leader)
-                        .header("Idempotency-Key", "leader-disable-victim"))
+                        .header("Idempotency-Key", "leader-cannot-disable"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("FORBIDDEN"));
+
+        String admin = token(mutable, mutable.adminEmail, mutable.adminOtp());
+        MvcResult first = mockMvc.perform(post("/api/v1/users/" + victim.id() + "/disable")
+                        .header("Authorization", "Bearer " + admin)
+                        .header("Idempotency-Key", "admin-disable-victim"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("DISABLED"))
                 .andReturn();
         mockMvc.perform(post("/api/v1/users/" + victim.id() + "/disable")
-                        .header("Authorization", "Bearer " + leader)
-                        .header("Idempotency-Key", "leader-disable-victim"))
+                        .header("Authorization", "Bearer " + admin)
+                        .header("Idempotency-Key", "admin-disable-victim"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("DISABLED"))
                 .andExpect(header -> assertThat(header.getResponse().getHeader("X-Idempotent-Replay")).isEqualTo("true"));
         assertThat(first.getResponse().getContentAsString())
                 .isEqualTo(mockMvc.perform(post("/api/v1/users/" + victim.id() + "/disable")
-                                .header("Authorization", "Bearer " + leader)
-                                .header("Idempotency-Key", "leader-disable-victim"))
+                                .header("Authorization", "Bearer " + admin)
+                                .header("Idempotency-Key", "admin-disable-victim"))
                         .andReturn().getResponse().getContentAsString());
 
         mockMvc.perform(get("/api/v1/users/" + victim.id()).header("Authorization", "Bearer " + victimToken))
@@ -128,7 +137,24 @@ class AccessControlTest extends AbstractIntegrationTest {
             Integer denied = transactionTemplate.execute(status -> jdbc.queryForObject(
                     "SELECT count(*)::int FROM audit.audit_log WHERE tenant_id = ? AND result = 'DENIED'",
                     Integer.class, mutable.tenantId));
+            Integer confirmedDenials = transactionTemplate.execute(status -> jdbc.queryForObject(
+                    """
+                    SELECT count(*)::int FROM audit.audit_log
+                    WHERE tenant_id = ? AND result = 'DENIED' AND confirmed_by IS NOT NULL
+                    """,
+                    Integer.class, mutable.tenantId));
             assertThat(denied).isGreaterThanOrEqualTo(2);
+            assertThat(confirmedDenials).isZero();
+            audit.recordInNewTransaction(new com.teamtask.common.audit.AuditRecord(
+                    mutable.tenantId, mutable.adminId, "CONFIRMED_SAMPLE", "user",
+                    Long.toString(mutable.adminId), "SUCCESS", "ALL", java.util.Map.of(), mutable.adminId));
+            Long stored = transactionTemplate.execute(status -> jdbc.queryForObject(
+                    """
+                    SELECT confirmed_by FROM audit.audit_log
+                    WHERE tenant_id = ? AND action = 'CONFIRMED_SAMPLE'
+                    """,
+                    Long.class, mutable.tenantId));
+            assertThat(stored).isEqualTo(mutable.adminId);
         } finally {
             TenantContext.clear();
         }

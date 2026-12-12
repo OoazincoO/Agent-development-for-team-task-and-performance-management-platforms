@@ -37,29 +37,36 @@ public class AuthCookies {
     }
 
     public void verifyCsrf(HttpServletRequest request) {
-        String header = request.getHeader("X-CSRF-Token");
-        String cookie = read(request, properties.getCsrfCookieName());
-        if (header == null || cookie == null || header.isBlank() || cookie.isBlank()
-                || !MessageDigest.isEqual(header.getBytes(StandardCharsets.UTF_8), cookie.getBytes(StandardCharsets.UTF_8))) {
+        if (!matches(request.getHeader("X-CSRF-Token"), read(request, properties.getCsrfCookieName()))) {
             throw ApiException.forbidden(ErrorCode.CSRF_REJECTED, "CSRF 令牌无效");
         }
     }
 
+    public static boolean matches(String header, String cookie) {
+        if (header == null || cookie == null || header.isBlank() || cookie.isBlank()) {
+            return false;
+        }
+        return MessageDigest.isEqual(
+                header.getBytes(StandardCharsets.UTF_8),
+                cookie.getBytes(StandardCharsets.UTF_8));
+    }
+
     private ResponseCookie refreshCookie(String value, Duration maxAge) {
-        return base(properties.getCookieName(), value, maxAge).httpOnly(true).build();
+        return cookie(properties.getCookieName(), value, maxAge, true, properties.getCookiePath());
     }
 
     private ResponseCookie csrfCookie(String value, Duration maxAge) {
-        return base(properties.getCsrfCookieName(), value, maxAge).httpOnly(false).build();
+        return cookie(properties.getCsrfCookieName(), value, maxAge, false, properties.getCsrfCookiePath());
     }
 
-    private ResponseCookie.ResponseCookieBuilder base(String name, String value, Duration maxAge) {
+    private ResponseCookie cookie(String name, String value, Duration maxAge, boolean httpOnly, String path) {
         return ResponseCookie.from(name, value)
-                .httpOnly(true)
+                .httpOnly(httpOnly)
                 .secure(properties.isCookieSecure())
                 .sameSite("Strict")
-                .path(properties.getCookiePath())
-                .maxAge(maxAge);
+                .path(path)
+                .maxAge(maxAge)
+                .build();
     }
 
     private static String read(HttpServletRequest request, String name) {

@@ -11,6 +11,7 @@ public final class ErrorCode {
     public static final String CAPTCHA_INVALID = "CAPTCHA_INVALID";
     public static final String TOTP_REQUIRED = "TOTP_REQUIRED";
     public static final String TOTP_INVALID = "TOTP_INVALID";
+    public static final String TOTP_REUSED = "TOTP_REUSED";
     public static final String UNAUTHORIZED = "UNAUTHORIZED";
     public static final String TOKEN_REVOKED = "TOKEN_REVOKED";
     public static final String REFRESH_REUSED = "REFRESH_REUSED";

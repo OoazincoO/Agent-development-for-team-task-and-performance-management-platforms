@@ -57,7 +57,7 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(DataAccessException.class)
     public ResponseEntity<ErrorResponse> data(DataAccessException ex) {
-        if ("42704".equals(SqlStates.find(ex))) {
+        if (isMissingTenantContext(SqlStates.find(ex))) {
             metrics.missingTenant();
             log.error("tenant context missing");
             return ResponseEntity.internalServerError()
@@ -71,6 +71,10 @@ public class GlobalExceptionHandler {
     public ResponseEntity<ErrorResponse> fallback(Exception ex) {
         log.error("unhandled error", ex);
         return ResponseEntity.internalServerError().body(body(ErrorCode.INTERNAL, "服务器内部错误", List.of()));
+    }
+
+    static boolean isMissingTenantContext(String sqlState) {
+        return "42704".equals(sqlState) || "22P02".equals(sqlState);
     }
 
     private static ErrorResponse body(String code, String message, List<ErrorDetail> details) {

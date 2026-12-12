@@ -105,7 +105,8 @@ public class UserDirectoryService {
                 Long.toString(userId),
                 "SUCCESS",
                 actor.dataScope().name(),
-                Map.of()));
+                Map.of(),
+                null));
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
             @Override
             public void afterCommit() {
@@ -145,6 +146,7 @@ public class UserDirectoryService {
                 resourceId,
                 "DENIED",
                 actor.dataScope().name(),
-                Map.of("reason", reason));
+                Map.of("reason", reason),
+                null);
     }
 }

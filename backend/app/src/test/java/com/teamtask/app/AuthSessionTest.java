@@ -2,16 +2,32 @@ package com.teamtask.app;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.teamtask.auth.JwtKeyMaterial;
+import com.teamtask.auth.JwtService;
+import com.teamtask.common.security.ActiveAccount;
+import com.teamtask.common.security.Permissions;
+import com.teamtask.common.security.Roles;
 import com.teamtask.user.AccountProvisioner;
+import io.jsonwebtoken.Jwts;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 
+import java.time.Duration;
+import java.time.Instant;
 import java.util.Base64;
+import java.util.Date;
+import java.util.Set;
+import java.util.UUID;
+
+import com.teamtask.common.tenant.TenantContext;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -28,6 +44,16 @@ class AuthSessionTest extends AbstractIntegrationTest {
     private ObjectMapper objectMapper;
     @Autowired
     private AccountProvisioner provisioner;
+    @Autowired
+    private StringRedisTemplate redis;
+    @Autowired
+    private JwtService jwt;
+    @Autowired
+    private JwtKeyMaterial keys;
+    @Autowired
+    private JdbcTemplate jdbc;
+    @Autowired
+    private TransactionTemplate transactionTemplate;
 
     private DirectorySeed seed;
 
@@ -51,8 +77,13 @@ class AuthSessionTest extends AbstractIntegrationTest {
         assertRs256Lifetime(access);
         String refresh = cookie(login, "refresh_token");
         String csrf = cookie(login, "csrf_token");
-        assertThat(header(login, "refresh_token")).contains("HttpOnly").contains("SameSite=Strict");
-        assertThat(header(login, "csrf_token")).doesNotContain("HttpOnly");
+        assertThat(header(login, "refresh_token"))
+                .contains("HttpOnly")
+                .contains("SameSite=Strict")
+                .contains("Path=/api/v1/auth");
+        String csrfHeader = header(login, "csrf_token");
+        assertThat(csrfHeader).doesNotContain("HttpOnly").contains("SameSite=Strict").contains("Path=/");
+        assertThat(csrfHeader).doesNotContain("Path=/api");
 
         MvcResult rotated = mockMvc.perform(post("/api/v1/auth/refresh")
                         .cookie(new jakarta.servlet.http.Cookie("refresh_token", refresh),
@@ -109,8 +140,7 @@ class AuthSessionTest extends AbstractIntegrationTest {
                         .andExpect(status().isOk())
                         .andReturn();
                 captchaId = objectMapper.readTree(captcha.getResponse().getContentAsString()).get("captchaId").asText();
-                captchaCode = objectMapper.readTree(captcha.getResponse().getContentAsString())
-                        .get("imageSvg").asText().replaceAll("(?s).*<text[^>]*>", "").replaceAll("</text>.*", "").trim();
+                captchaCode = redis.opsForValue().get("tt:captcha:" + captchaId);
             }
             MvcResult result = mockMvc.perform(post("/api/v1/auth/login")
                             .contentType(MediaType.APPLICATION_JSON)
@@ -152,11 +182,175 @@ class AuthSessionTest extends AbstractIntegrationTest {
     }
 
     @Test
+    void captchaResponseDoesNotContainTheAnswer() throws Exception {
+        MvcResult captcha = mockMvc.perform(get("/api/v1/auth/captcha")).andExpect(status().isOk()).andReturn();
+        String body = captcha.getResponse().getContentAsString();
+        String id = objectMapper.readTree(body).get("captchaId").asText();
+        String answer = redis.opsForValue().get("tt:captcha:" + id);
+        assertThat(answer).isNotBlank();
+        assertThat(body).doesNotContain(answer);
+        assertThat(body.toLowerCase()).doesNotContain("<text");
+    }
+
+    @Test
+    void logoutWithExpiredAccessTokenRevokesOnlyThatRefreshFamily() throws Exception {
+        MvcResult login = loginResult(seed.engineerEmail, null);
+        String refresh = cookie(login, "refresh_token");
+        String csrf = cookie(login, "csrf_token");
+        ActiveAccount account = new ActiveAccount(
+                seed.engineerId, seed.tenantId, seed.engineeringDeptId, "工程师", 1, 1, false,
+                Set.of(Roles.EMPLOYEE), Set.of(Permissions.USER_READ, Permissions.DEPT_READ));
+        String expired = jwt.issue(
+                account,
+                UUID.randomUUID().toString(),
+                Instant.now().minus(Duration.ofHours(1)),
+                Instant.now().minus(Duration.ofMinutes(5)));
+        MvcResult logout = mockMvc.perform(post("/api/v1/auth/logout")
+                        .header("Authorization", "Bearer " + expired)
+                        .cookie(cookieOf("refresh_token", refresh), cookieOf("csrf_token", csrf))
+                        .header("X-CSRF-Token", csrf))
+                .andExpect(status().isNoContent())
+                .andReturn();
+        assertThat(header(logout, "refresh_token")).contains("Path=/api/v1/auth").contains("Max-Age=0");
+        assertThat(header(logout, "csrf_token")).contains("Path=/").doesNotContain("Path=/api");
+        mockMvc.perform(post("/api/v1/auth/refresh")
+                        .cookie(cookieOf("refresh_token", refresh), cookieOf("csrf_token", csrf))
+                        .header("X-CSRF-Token", csrf))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void logoutIsIdempotentForUnknownOrRevokedRefreshTokens() throws Exception {
+        MvcResult other = loginResult(seed.leaderEmail, null);
+        String otherRefresh = cookie(other, "refresh_token");
+        String otherCsrf = cookie(other, "csrf_token");
+        MvcResult mine = loginResult(seed.engineerEmail, null);
+        String refresh = cookie(mine, "refresh_token");
+        String csrf = cookie(mine, "csrf_token");
+
+        mockMvc.perform(post("/api/v1/auth/logout")
+                        .cookie(cookieOf("refresh_token", "not-a-real-refresh-token"), cookieOf("csrf_token", csrf))
+                        .header("X-CSRF-Token", csrf))
+                .andExpect(status().isNoContent());
+        mockMvc.perform(post("/api/v1/auth/refresh")
+                        .cookie(cookieOf("refresh_token", otherRefresh), cookieOf("csrf_token", otherCsrf))
+                        .header("X-CSRF-Token", otherCsrf))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(post("/api/v1/auth/logout")
+                        .cookie(cookieOf("refresh_token", refresh), cookieOf("csrf_token", csrf))
+                        .header("X-CSRF-Token", csrf))
+                .andExpect(status().isNoContent());
+        mockMvc.perform(post("/api/v1/auth/logout")
+                        .cookie(cookieOf("refresh_token", refresh), cookieOf("csrf_token", csrf))
+                        .header("X-CSRF-Token", csrf))
+                .andExpect(status().isNoContent());
+        mockMvc.perform(post("/api/v1/auth/refresh")
+                        .cookie(cookieOf("refresh_token", refresh), cookieOf("csrf_token", csrf))
+                        .header("X-CSRF-Token", csrf))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void logoutWithValidAccessTokenBlacklistsItUntilExpiry() throws Exception {
+        MvcResult login = loginResult(seed.engineerEmail, null);
+        String access = objectMapper.readTree(login.getResponse().getContentAsString()).get("accessToken").asText();
+        String refresh = cookie(login, "refresh_token");
+        String csrf = cookie(login, "csrf_token");
+        String jti = objectMapper.readTree(Base64.getUrlDecoder().decode(access.split("\\.")[1])).get("jti").asText();
+        mockMvc.perform(post("/api/v1/auth/logout")
+                        .header("Authorization", "Bearer " + access)
+                        .cookie(cookieOf("refresh_token", refresh), cookieOf("csrf_token", csrf))
+                        .header("X-CSRF-Token", csrf))
+                .andExpect(status().isNoContent());
+        Long ttl = redis.getExpire("tt:revoked-jti:" + jti);
+        assertThat(ttl).isBetween(1L, 900L);
+        mockMvc.perform(get("/api/v1/users/" + seed.engineerId).header("Authorization", "Bearer " + access))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("TOKEN_REVOKED"));
+    }
+
+    @Test
+    void mismatchedCsrfDoesNotLogOut() throws Exception {
+        MvcResult login = loginResult(seed.engineerEmail, null);
+        String refresh = cookie(login, "refresh_token");
+        String csrf = cookie(login, "csrf_token");
+        mockMvc.perform(post("/api/v1/auth/logout")
+                        .cookie(cookieOf("refresh_token", refresh), cookieOf("csrf_token", csrf))
+                        .header("X-CSRF-Token", csrf + "x"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("CSRF_REJECTED"));
+        mockMvc.perform(post("/api/v1/auth/refresh")
+                        .cookie(cookieOf("refresh_token", refresh), cookieOf("csrf_token", csrf))
+                        .header("X-CSRF-Token", csrf))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    void rejectsRs384AccessTokens() throws Exception {
+        String token = Jwts.builder()
+                .header().type("JWT").and()
+                .issuer("teamtask")
+                .subject("1")
+                .claim("tid", "1")
+                .claim("dept", "1")
+                .claim("scope_ver", 1)
+                .id(UUID.randomUUID().toString())
+                .issuedAt(Date.from(Instant.now()))
+                .expiration(Date.from(Instant.now().plus(Duration.ofMinutes(5))))
+                .signWith(keys.privateKey(), Jwts.SIG.RS384)
+                .compact();
+        mockMvc.perform(get("/api/v1/users/1").header("Authorization", "Bearer " + token))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void superAdminTotpIsRequiredByRoleAndCannotBeReused() throws Exception {
+        AccountProvisioner.CreatedUser admin = provisioner.createUser(
+                seed.tenantId, seed.engineeringDeptId, "totp@" + seed.tenantCode + ".example",
+                "二次验证", seed.password, Roles.SUPER_ADMIN, true);
+        TenantContext.set(seed.tenantId);
+        try {
+            transactionTemplate.executeWithoutResult(status -> jdbc.update(
+                    "UPDATE biz.sys_user SET totp_enabled = false WHERE tenant_id = ? AND id = ?",
+                    seed.tenantId, admin.id()));
+        } finally {
+            TenantContext.clear();
+        }
+        String email = "totp@" + seed.tenantCode + ".example";
+        mockMvc.perform(post("/api/v1/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(loginJson(email, null)))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("TOTP_REQUIRED"));
+        String otp = "%06d".formatted(com.teamtask.common.crypto.Totp.code(
+                com.teamtask.common.crypto.Totp.decodeBase32(admin.totpSecret()),
+                Instant.now().getEpochSecond() / 30));
+        mockMvc.perform(post("/api/v1/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(loginJson(email, otp)))
+                .andExpect(status().isOk());
+        mockMvc.perform(post("/api/v1/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(loginJson(email, otp)))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("TOTP_REUSED"));
+    }
+
+    @Test
     void openApiListsLogin() throws Exception {
         mockMvc.perform(get("/v3/api-docs"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.paths['/api/v1/auth/login']").exists())
                 .andExpect(jsonPath("$.paths['/api/v1/users/{id}/disable']").exists());
+    }
+
+    private MvcResult loginResult(String email, String otp) throws Exception {
+        return mockMvc.perform(post("/api/v1/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(loginJson(email, otp)))
+                .andExpect(status().isOk())
+                .andReturn();
     }
 
     private String accessToken(String email, String otp) throws Exception {
@@ -194,6 +388,10 @@ class AuthSessionTest extends AbstractIntegrationTest {
         JsonNode payload = new ObjectMapper().readTree(Base64.getUrlDecoder().decode(parts[1]));
         assertThat(header.get("alg").asText()).isEqualTo("RS256");
         assertThat(payload.get("exp").asLong() - payload.get("iat").asLong()).isEqualTo(900);
+    }
+
+    private static jakarta.servlet.http.Cookie cookieOf(String name, String value) {
+        return new jakarta.servlet.http.Cookie(name, value);
     }
 
     private static String cookie(MvcResult result, String name) {

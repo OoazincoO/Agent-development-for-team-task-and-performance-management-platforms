@@ -46,7 +46,7 @@ public class SecurityConfig {
                         .accessDeniedHandler((request, response, ex) ->
                                 errors.write(response, 403, ErrorCode.FORBIDDEN, "没有权限", List.of())))
                 .authorizeHttpRequests(auth -> {
-                    auth.requestMatchers(HttpMethod.POST, "/api/v1/auth/login", "/api/v1/auth/refresh").permitAll();
+                    auth.requestMatchers(HttpMethod.POST, "/api/v1/auth/login", "/api/v1/auth/refresh", "/api/v1/auth/logout").permitAll();
                     auth.requestMatchers(HttpMethod.GET, "/api/v1/auth/captcha").permitAll();
                     auth.requestMatchers("/actuator/health", "/actuator/health/**").permitAll();
                     if (properties.getOpenapi().isPublic()) {

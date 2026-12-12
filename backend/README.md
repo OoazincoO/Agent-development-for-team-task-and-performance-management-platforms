@@ -54,7 +54,16 @@ curl -sS -c /tmp/teamtask.cookies -H 'Content-Type: application/json' \
   http://localhost:8080/api/v1/auth/login
 ```
 
-访问令牌在 JSON 里，刷新令牌在 `refresh_token` HttpOnly Cookie 里。刷新和退出要带 `X-CSRF-Token`，值与 `csrf_token` Cookie 相同。OpenAPI 在 <http://localhost:8080/swagger-ui.html>。健康检查是 <http://localhost:8080/actuator/health>。
+访问令牌在 JSON 里。Cookie 约定：
+
+| Cookie | HttpOnly | Path | SameSite | Secure |
+|---|---|---|---|---|
+| `refresh_token` | 是 | `/api/v1/auth` | Strict | 生产开启，本地 HTTP 关闭 |
+| `csrf_token` | 否 | `/`（`app.refresh.csrf-cookie-path`） | Strict | 与刷新令牌相同 |
+
+`POST /api/v1/auth/refresh` 和 `POST /api/v1/auth/logout` 必须带 `X-CSRF-Token`，值与 `csrf_token` 做常量时间比较。退出不要求访问令牌仍然有效；刷新令牌无效时也返回 204。OpenAPI 在 <http://localhost:8080/swagger-ui.html>。健康检查是 <http://localhost:8080/actuator/health>。
+
+数据库连接用户来自 `APP_DB_USER`（默认 `app_login`），口令来自 `APP_DB_PASSWORD`。生产配置没有默认口令。`app_rw` 只是不能登录的权限组。
 
 本地 HTTP 会关闭 Cookie 的 `Secure`。生产环境不要使用 `local` profile，并设置 `app.refresh.cookie-secure=true`。
 

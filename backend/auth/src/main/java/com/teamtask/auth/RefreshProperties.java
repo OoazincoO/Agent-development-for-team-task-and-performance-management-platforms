@@ -12,6 +12,7 @@ public class RefreshProperties {
     private String csrfCookieName = "csrf_token";
     private boolean cookieSecure = true;
     private String cookiePath = "/api/v1/auth";
+    private String csrfCookiePath = "/";
 
     public Duration getTtl() {
         return ttl;
@@ -51,5 +52,13 @@ public class RefreshProperties {
 
     public void setCookiePath(String cookiePath) {
         this.cookiePath = cookiePath;
+    }
+
+    public String getCsrfCookiePath() {
+        return csrfCookiePath == null || csrfCookiePath.isBlank() ? "/" : csrfCookiePath;
+    }
+
+    public void setCsrfCookiePath(String csrfCookiePath) {
+        this.csrfCookiePath = csrfCookiePath;
     }
 }

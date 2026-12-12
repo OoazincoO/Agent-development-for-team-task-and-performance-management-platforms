@@ -45,6 +45,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain filterChain)
             throws ServletException, IOException {
+        boolean logout = isLogout(request);
         String header = request.getHeader(HttpHeaders.AUTHORIZATION);
         if (header == null || !header.regionMatches(true, 0, "Bearer ", 0, 7)) {
             filterChain.doFilter(request, response);
@@ -52,12 +53,20 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         }
         String token = header.substring(7).trim();
         if (token.isEmpty()) {
+            if (logout) {
+                filterChain.doFilter(request, response);
+                return;
+            }
             errors.write(response, 401, ErrorCode.UNAUTHORIZED, "未登录", List.of());
             return;
         }
         try {
             AccessTokenClaims claims = jwt.parse(token);
             if (sessions.accessTokenRevoked(claims.jti())) {
+                if (logout) {
+                    filterChain.doFilter(request, response);
+                    return;
+                }
                 errors.write(response, 401, ErrorCode.TOKEN_REVOKED, "登录已失效", List.of());
                 return;
             }
@@ -68,6 +77,11 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                     || account.scopeVer() != claims.scopeVer()
                     || account.deptId() != claims.deptId()
                     || account.tenantId() != claims.tenantId()) {
+                if (logout) {
+                    TenantContext.clear();
+                    filterChain.doFilter(request, response);
+                    return;
+                }
                 errors.write(response, 401, ErrorCode.TOKEN_REVOKED, "登录已失效", List.of());
                 return;
             }
@@ -79,10 +93,18 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                     claims.expiresAt()));
             filterChain.doFilter(request, response);
         } catch (JwtException | IllegalArgumentException ex) {
+            if (logout) {
+                filterChain.doFilter(request, response);
+                return;
+            }
             errors.write(response, 401, ErrorCode.UNAUTHORIZED, "访问令牌无效", List.<ErrorDetail>of());
         } finally {
             SecurityContextHolder.clearContext();
             TenantContext.clear();
         }
+    }
+
+    private static boolean isLogout(HttpServletRequest request) {
+        return "POST".equals(request.getMethod()) && "/api/v1/auth/logout".equals(request.getRequestURI());
     }
 }

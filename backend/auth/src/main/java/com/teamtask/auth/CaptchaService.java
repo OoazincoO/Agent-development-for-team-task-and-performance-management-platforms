@@ -36,14 +36,9 @@ public class CaptchaService {
             code.append(ALPHABET.charAt(random.nextInt(ALPHABET.length())));
         }
         String id = UUID.randomUUID().toString();
-        redis.opsForValue().set("tt:captcha:" + id, code.toString(), Duration.ofMinutes(5));
-        String svg = """
-                <svg xmlns="http://www.w3.org/2000/svg" width="160" height="48">
-                  <rect width="100%%" height="100%%" fill="#f4f1ea"/>
-                  <text x="16" y="32" font-size="24" font-family="monospace" letter-spacing="4">%s</text>
-                </svg>
-                """.formatted(code);
-        return new CaptchaResponse(id, svg);
+        String answer = code.toString();
+        redis.opsForValue().set("tt:captcha:" + id, answer, Duration.ofMinutes(5));
+        return new CaptchaResponse(id, CaptchaImage.render(answer, random));
     }
 
     public boolean consume(String captchaId, String captchaCode) {

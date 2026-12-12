@@ -10,7 +10,8 @@ public record AuditRecord(
         String resourceId,
         String result,
         String dataScope,
-        Map<String, Object> detail
+        Map<String, Object> detail,
+        Long confirmedBy
 ) {
 
     public AuditRecord {

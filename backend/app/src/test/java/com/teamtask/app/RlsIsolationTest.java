@@ -135,6 +135,12 @@ class RlsIsolationTest extends AbstractIntegrationTest {
 
     @Test
     void rolesPoliciesAndVectorMatchTheSecurityBaseline() throws Exception {
+        try (Connection connection = dataSource.getConnection();
+             Statement statement = connection.createStatement();
+             ResultSet rs = statement.executeQuery("SELECT current_user")) {
+            assertThat(rs.next()).isTrue();
+            assertThat(rs.getString(1)).isEqualTo("app_login");
+        }
         try (Connection connection = migrator.getConnection();
              Statement statement = connection.createStatement()) {
             try (ResultSet rs = statement.executeQuery("""
@@ -152,7 +158,7 @@ class RlsIsolationTest extends AbstractIntegrationTest {
                 assertThat(rs.getString("rolname")).isEqualTo("app_rw");
                 assertThat(rs.getBoolean("rolsuper")).isFalse();
                 assertThat(rs.getBoolean("rolbypassrls")).isFalse();
-                assertThat(rs.getBoolean("rolcanlogin")).isTrue();
+                assertThat(rs.getBoolean("rolcanlogin")).isFalse();
                 assertThat(rs.next()).isTrue();
                 assertThat(rs.getString("rolname")).isEqualTo("auth_definer");
                 assertThat(rs.getBoolean("rolbypassrls")).isTrue();
@@ -163,6 +169,25 @@ class RlsIsolationTest extends AbstractIntegrationTest {
                            pg_has_role('app_rw', 'auth_definer', 'member') AS definer_member
                     """)) {
                 assertThat(rs.next()).isTrue();
+                assertThat(rs.getBoolean("owner_member")).isFalse();
+                assertThat(rs.getBoolean("definer_member")).isFalse();
+            }
+            try (ResultSet rs = statement.executeQuery("""
+                    SELECT rolsuper, rolbypassrls, rolcanlogin
+                    FROM pg_roles WHERE rolname = 'app_login'
+                    """)) {
+                assertThat(rs.next()).isTrue();
+                assertThat(rs.getBoolean("rolsuper")).isFalse();
+                assertThat(rs.getBoolean("rolbypassrls")).isFalse();
+                assertThat(rs.getBoolean("rolcanlogin")).isTrue();
+            }
+            try (ResultSet rs = statement.executeQuery("""
+                    SELECT pg_has_role('app_login', 'app_rw', 'member') AS app_member,
+                           pg_has_role('app_login', 'app_owner', 'member') AS owner_member,
+                           pg_has_role('app_login', 'auth_definer', 'member') AS definer_member
+                    """)) {
+                assertThat(rs.next()).isTrue();
+                assertThat(rs.getBoolean("app_member")).isTrue();
                 assertThat(rs.getBoolean("owner_member")).isFalse();
                 assertThat(rs.getBoolean("definer_member")).isFalse();
             }

@@ -11,8 +11,10 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
+import org.springframework.http.HttpStatus;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -73,25 +75,31 @@ public class AuthController {
     }
 
     @PostMapping("/logout")
-    @Operation(summary = "退出登录，吊销当前访问令牌和刷新令牌族")
-    @SecurityRequirement(name = "bearerAuth")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @Operation(summary = "退出登录。用刷新令牌 Cookie 和 X-CSRF-Token 认证，不要求访问令牌仍然有效")
     public void logout(Authentication authentication, HttpServletRequest request, HttpServletResponse response) {
         cookies.verifyCsrf(request);
-        TeamPrincipal principal = principal(authentication);
         if (authentication instanceof TeamAuthentication team) {
             sessions.revokeAccessToken(team.jti(), team.accessExpiresAt());
         }
-        sessions.revokeUser(principal.tenantId(), principal.userId());
+        sessions.revokePresented(cookies.readRefresh(request)).ifPresent(session -> {
+            com.teamtask.common.tenant.TenantContext.set(session.tenantId());
+            try {
+                audit.recordInNewTransaction(new com.teamtask.common.audit.AuditRecord(
+                        session.tenantId(),
+                        session.userId(),
+                        "LOGOUT",
+                        "session",
+                        Long.toString(session.userId()),
+                        "SUCCESS",
+                        null,
+                        java.util.Map.of(),
+                        null));
+            } finally {
+                com.teamtask.common.tenant.TenantContext.clear();
+            }
+        });
         cookies.clear(response);
-        audit.recordInNewTransaction(new com.teamtask.common.audit.AuditRecord(
-                principal.tenantId(),
-                principal.userId(),
-                "LOGOUT",
-                "session",
-                Long.toString(principal.userId()),
-                "SUCCESS",
-                principal.dataScope().name(),
-                java.util.Map.of()));
     }
 
     @GetMapping("/me")

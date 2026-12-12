@@ -29,7 +29,10 @@ public class InfrastructureConfig {
 
     @Bean
     public Flyway flyway(@Qualifier("migratorDataSource") DataSource migrator, AppProperties properties) {
-        new RoleProvisioner().ensure(migrator, properties.getDatasource().getApp().getPassword());
+        new RoleProvisioner().ensure(
+                migrator,
+                properties.getDatasource().getApp().getUsername(),
+                properties.getDatasource().getApp().getPassword());
         Flyway flyway = Flyway.configure()
                 .dataSource(migrator)
                 .locations("classpath:db/migration")

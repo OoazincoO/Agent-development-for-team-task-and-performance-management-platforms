@@ -37,7 +37,7 @@ public abstract class AbstractIntegrationTest {
         registry.add("app.datasource.migrator.username", POSTGRES::getUsername);
         registry.add("app.datasource.migrator.password", POSTGRES::getPassword);
         registry.add("app.datasource.app.url", POSTGRES::getJdbcUrl);
-        registry.add("app.datasource.app.username", () -> "app_rw");
+        registry.add("app.datasource.app.username", () -> "app_login");
         registry.add("app.datasource.app.password", () -> "local-demo-only");
         registry.add("spring.data.redis.host", REDIS::getHost);
         registry.add("spring.data.redis.port", () -> REDIS.getMappedPort(6379));

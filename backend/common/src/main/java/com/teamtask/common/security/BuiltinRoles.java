@@ -11,7 +11,7 @@ public final class BuiltinRoles {
     public static final List<Grant> GRANTS = List.of(
             new Grant(Roles.EMPLOYEE, DataScope.SELF, List.of(Permissions.USER_READ, Permissions.DEPT_READ)),
             new Grant(Roles.DEPT_LEADER, DataScope.DEPT_AND_SUB,
-                    List.of(Permissions.USER_READ, Permissions.DEPT_READ, Permissions.USER_DISABLE)),
+                    List.of(Permissions.USER_READ, Permissions.DEPT_READ)),
             new Grant(Roles.SUPER_ADMIN, DataScope.ALL, List.of(
                     Permissions.USER_READ, Permissions.DEPT_READ, Permissions.USER_DISABLE, Permissions.DEPT_WRITE))
     );

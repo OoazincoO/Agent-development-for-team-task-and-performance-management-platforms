@@ -12,11 +12,6 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.sql.Timestamp;
-import java.time.Instant;
-import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
@@ -41,80 +36,56 @@ public class AuditService implements AuditSink {
     @Override
     @Transactional(propagation = Propagation.MANDATORY)
     public void record(AuditRecord record) {
-        insert(record);
+        append(record);
     }
 
     @Override
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void recordInNewTransaction(AuditRecord record) {
-        insert(record);
+        append(record);
     }
 
-    private void insert(AuditRecord record) {
-        jdbc.query("SELECT pg_advisory_xact_lock(?)", rs -> null, record.tenantId());
-        String previous = jdbc.query(
-                """
-                SELECT hash FROM audit.audit_log
-                WHERE tenant_id = ?
-                ORDER BY created_at DESC, id DESC
-                LIMIT 1
-                """,
-                rs -> rs.next() ? rs.getString(1) : null,
-                record.tenantId());
-        long id = ids.next();
-        Instant createdAt = Instant.now();
-        String detailJson = detailJson(record.detail());
+    /**
+     * 唯一的审计写入入口。哈希链由数据库函数 {@code audit.append_audit_log} 及其触发器维护。
+     */
+    private void append(AuditRecord record) {
         ClientRequest.Info client = ClientRequest.get();
         String traceId = TraceIds.current();
         String requestId = client == null || client.requestId() == null || client.requestId().isBlank()
                 ? traceId : client.requestId();
-        String hash = sha256(String.join("\n",
-                previous == null ? "" : previous,
-                Long.toString(record.tenantId()),
-                Long.toString(id),
-                record.actorUserId() == null ? "" : Long.toString(record.actorUserId()),
-                record.action(),
-                empty(record.resourceType()),
-                empty(record.resourceId()),
-                record.result(),
-                empty(record.dataScope()),
-                empty(traceId),
-                empty(requestId),
-                Long.toString(createdAt.toEpochMilli()),
-                detailJson));
-        jdbc.update(
+        jdbc.query(
                 """
-                INSERT INTO audit.audit_log (
-                    tenant_id, id, actor_user_id, action, resource_type, resource_id, result,
-                    detail, ip, trace_id, prev_hash, hash, data_scope, request_id, user_agent, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, CAST(? AS jsonb), CAST(? AS inet), ?, ?, ?, ?, ?, ?, ?)
+                SELECT id FROM audit.append_audit_log(
+                    ?, ?, ?, ?, ?, NULL, ?, ?, CAST(? AS jsonb), CAST(? AS inet), ?, ?, ?, ?, ?
+                )
                 """,
+                rs -> null,
                 record.tenantId(),
-                id,
-                record.actorUserId(),
+                ids.next(),
                 record.action(),
+                record.result(),
+                record.actorUserId(),
                 record.resourceType(),
                 record.resourceId(),
-                record.result(),
-                detailJson,
+                detailJson(record.detail()),
                 client == null ? null : inetOrNull(client.ip()),
                 empty(traceId),
-                previous,
-                hash,
-                record.dataScope(),
                 requestId,
-                client == null ? null : client.userAgent(),
-                Timestamp.from(createdAt));
+                record.confirmedBy(),
+                record.dataScope(),
+                client == null ? null : client.userAgent());
     }
 
     private String detailJson(Map<String, Object> detail) {
         Map<String, Object> safe = new LinkedHashMap<>();
-        detail.forEach((key, value) -> {
-            if (key != null && DROPPED.contains(key.toLowerCase(Locale.ROOT))) {
-                return;
-            }
-            safe.put(key, value);
-        });
+        if (detail != null) {
+            detail.forEach((key, value) -> {
+                if (key != null && DROPPED.contains(key.toLowerCase(Locale.ROOT))) {
+                    return;
+                }
+                safe.put(key, value);
+            });
+        }
         try {
             return json.writeValueAsString(safe);
         } catch (com.fasterxml.jackson.core.JsonProcessingException ex) {
@@ -131,14 +102,5 @@ public class AuditService implements AuditSink {
 
     private static String empty(String value) {
         return value == null ? "" : value;
-    }
-
-    private static String sha256(String value) {
-        try {
-            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
-                    .digest(value.getBytes(StandardCharsets.UTF_8)));
-        } catch (java.security.NoSuchAlgorithmException ex) {
-            throw new IllegalStateException(ex);
-        }
     }
 }

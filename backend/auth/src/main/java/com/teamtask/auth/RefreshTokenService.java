@@ -19,6 +19,7 @@ import java.util.Base64;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
@@ -113,6 +114,27 @@ public class RefreshTokenService implements SessionRevoker {
             }
             throw ex;
         }
+    }
+
+    public Optional<PresentedSession> revokePresented(String rawRefreshToken) {
+        if (rawRefreshToken == null || rawRefreshToken.isBlank()) {
+            return Optional.empty();
+        }
+        String key = refreshKey(sha256(rawRefreshToken));
+        Object family = redis.opsForHash().get(key, "familyId");
+        Object userId = redis.opsForHash().get(key, "userId");
+        Object tenantId = redis.opsForHash().get(key, "tenantId");
+        if (family == null || userId == null || tenantId == null) {
+            return Optional.empty();
+        }
+        long tenant = Long.parseLong(tenantId.toString());
+        long user = Long.parseLong(userId.toString());
+        revokeFamily(family.toString());
+        redis.opsForSet().remove(userFamiliesKey(tenant, user), family.toString());
+        return Optional.of(new PresentedSession(tenant, user));
+    }
+
+    public record PresentedSession(long tenantId, long userId) {
     }
 
     @Override

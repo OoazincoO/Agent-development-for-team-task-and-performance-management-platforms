@@ -87,7 +87,8 @@ public class DeptService {
                 Long.toString(id),
                 "SUCCESS",
                 actor.dataScope().name(),
-                Map.of("parentId", parentId == null ? "" : Long.toString(parentId))));
+                Map.of("parentId", parentId == null ? "" : Long.toString(parentId)),
+                null));
         return DeptResponse.from(depts.find(actor.tenantId(), id).orElseThrow());
     }
 
@@ -120,6 +121,7 @@ public class DeptService {
                 resourceId,
                 "DENIED",
                 actor.dataScope().name(),
-                Map.of("reason", reason));
+                Map.of("reason", reason),
+                null);
     }
 }

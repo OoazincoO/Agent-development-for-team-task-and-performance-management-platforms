@@ -22,6 +22,20 @@ public final class Totp {
         return base32(raw);
     }
 
+    public static Long matchingStep(String base32Secret, String code, Instant now) {
+        if (base32Secret == null || code == null || !code.matches("\\d{6}")) {
+            return null;
+        }
+        byte[] key = decodeBase32(base32Secret);
+        long counter = now.getEpochSecond() / STEP_SECONDS;
+        for (long drift = -1; drift <= 1; drift++) {
+            if (constantTimeEquals(code, format(code(key, counter + drift)))) {
+                return counter + drift;
+            }
+        }
+        return null;
+    }
+
     public static boolean verify(String base32Secret, String code, Instant now) {
         if (base32Secret == null || code == null || !code.matches("\\d{6}")) {
             return false;

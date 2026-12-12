@@ -15,6 +15,7 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.HexFormat;
 import java.util.List;
@@ -86,24 +87,39 @@ public class LoginService {
             auditInTenant(match.tenantId(), match.userId(), "LOGIN_FAILURE", "FAILURE", Map.of("reason", "disabled"));
             throw ApiException.unauthorized(ErrorCode.ACCOUNT_DISABLED, "账号已停用");
         }
-        if (match.totpEnabled()) {
-            if (request.otp() == null || request.otp().isBlank()) {
-                throw ApiException.unauthorized(ErrorCode.TOTP_REQUIRED, "需要二次验证码");
-            }
-            String secret = crypto.decrypt(match.totpSecretEnc());
-            if (!Totp.verify(secret, request.otp().trim(), Instant.now())) {
-                long updated = incrementFailure(tenantCode, hmac);
-                auditInTenant(match.tenantId(), match.userId(), "LOGIN_FAILURE", "FAILURE", Map.of("reason", "bad_otp"));
-                throw failure(updated, ErrorCode.TOTP_INVALID, "二次验证码错误");
-            }
-        }
         ActiveAccount account = loadAccount(match.tenantId(), match.userId());
         if (account.status() != 1) {
             throw ApiException.unauthorized(ErrorCode.ACCOUNT_DISABLED, "账号已停用");
         }
+        verifyTotp(match, account, request.otp(), tenantCode, hmac);
         redis.delete(failKey(tenantCode, hmac));
         auditInTenant(account.tenantId(), account.userId(), "LOGIN_SUCCESS", "SUCCESS", Map.of());
         return sessions.issue(account);
+    }
+
+    private void verifyTotp(LoginMatch match, ActiveAccount account, String otp, String tenantCode, String hmac) {
+        boolean required = account.superAdmin() || account.platformAdmin() || match.totpEnabled();
+        if (!required) {
+            return;
+        }
+        if (otp == null || otp.isBlank()) {
+            throw ApiException.unauthorized(ErrorCode.TOTP_REQUIRED, "需要二次验证码");
+        }
+        if (match.totpSecretEnc() == null) {
+            throw ApiException.unauthorized(ErrorCode.TOTP_REQUIRED, "账号需要二次验证但尚未配置");
+        }
+        Long step = Totp.matchingStep(crypto.decrypt(match.totpSecretEnc()), otp.trim(), Instant.now());
+        if (step == null) {
+            long updated = incrementFailure(tenantCode, hmac);
+            auditInTenant(match.tenantId(), match.userId(), "LOGIN_FAILURE", "FAILURE", Map.of("reason", "bad_otp"));
+            throw failure(updated, ErrorCode.TOTP_INVALID, "二次验证码错误");
+        }
+        String key = "tt:totp:step:" + account.tenantId() + ":" + account.userId();
+        String previous = redis.opsForValue().get(key);
+        if (previous != null && step.equals(Long.valueOf(previous))) {
+            throw ApiException.unauthorized(ErrorCode.TOTP_REUSED, "二次验证码已使用");
+        }
+        redis.opsForValue().set(key, Long.toString(step), Duration.ofSeconds(90));
     }
 
     private boolean captchaMatches(LoginRequest request) {
@@ -179,7 +195,7 @@ public class LoginService {
         try {
             audit.recordInNewTransaction(new AuditRecord(
                     tenantId, userId, action, "session", userId == null ? null : Long.toString(userId),
-                    result, null, detail));
+                    result, null, detail, null));
         } finally {
             if (previous == null) {
                 TenantContext.clear();
