@@ -1,6 +1,7 @@
 package com.teamtask.aiassistant.security;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.teamtask.aiassistant.config.Profiles;
 import com.teamtask.aiassistant.error.AiErrorCode;
 import com.teamtask.aiassistant.error.AiException;
 import com.teamtask.aiassistant.support.Ids;
@@ -9,6 +10,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
+import org.springframework.core.env.Environment;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
@@ -22,13 +24,18 @@ public class AuthFilter extends OncePerRequestFilter {
     public static final String REQUEST_ID = "ai.requestId";
 
     private final AccessTokenVerifier tokens;
+    private final ScopeVersionGuard scopeVersions;
     private final ObjectMapper mapper;
     private final Clock clock;
+    private final Environment environment;
 
-    public AuthFilter(AccessTokenVerifier tokens, ObjectMapper mapper, Clock clock) {
+    public AuthFilter(AccessTokenVerifier tokens, ScopeVersionGuard scopeVersions, ObjectMapper mapper, Clock clock,
+                      Environment environment) {
         this.tokens = tokens;
+        this.scopeVersions = scopeVersions;
         this.mapper = mapper;
         this.clock = clock;
+        this.environment = environment;
     }
 
     @Override
@@ -56,6 +63,7 @@ public class AuthFilter extends OncePerRequestFilter {
             }
             String subjectToken = header.substring(7).trim();
             UserPrincipal user = tokens.verify(subjectToken, clock.instant());
+            user = scopeVersions.enforce(user, requestId(request), Profiles.localOrTestOnly(environment));
             request.setAttribute(SUBJECT_TOKEN, subjectToken);
             rejectMismatch("X-Tenant-Id", request, user.tenantId());
             rejectMismatch("X-Dept-Id", request, user.deptId());

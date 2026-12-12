@@ -30,6 +30,11 @@ public record UserPrincipal(
         return role != null && role.equals(candidate) || roles != null && roles.contains(candidate);
     }
 
+    public UserPrincipal withVisibleDepts(Set<Long> visibleDeptIds) {
+        return new UserPrincipal(userId, tenantId, deptId, role, scopeVer, name, dataScope,
+                Set.copyOf(visibleDeptIds), roles);
+    }
+
     public boolean deptVisible(Long deptId) {
         if ("ALL".equals(dataScope)) {
             return true;

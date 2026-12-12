@@ -9,6 +9,7 @@ import com.teamtask.aiassistant.error.AiErrorCode;
 import com.teamtask.aiassistant.error.AiException;
 import com.teamtask.aiassistant.orchestrator.Deadline;
 import com.teamtask.aiassistant.security.DelegationToken;
+import com.teamtask.aiassistant.security.ScopeDirectory;
 import com.teamtask.aiassistant.security.UserPrincipal;
 import com.teamtask.aiassistant.support.Hashes;
 import com.teamtask.aiassistant.support.Ids;
@@ -57,14 +58,27 @@ public final class Tooling {
     @Component
     public static class ScopeGuard {
         private final PersonalAccess access;
+        private final ScopeDirectory directory;
 
         public ScopeGuard(PersonalAccess access) {
+            this(access, null);
+        }
+
+        @Autowired
+        public ScopeGuard(PersonalAccess access, ScopeDirectory directory) {
             this.access = access;
+            this.directory = directory;
         }
 
         public void check(UserPrincipal user, Long deptId, Long memberId) {
             if (deptId != null && !user.deptVisible(deptId)) {
                 throw new AiException(AiErrorCode.FORBIDDEN_SCOPE, "你没有查看该范围数据的权限");
+            }
+            if (memberId != null && "DEPT_AND_SUB".equals(user.dataScope()) && directory != null) {
+                Long memberDept = directory.deptIdOf(user.tenantId(), memberId).orElse(null);
+                if (memberDept == null || !user.deptVisible(memberDept)) {
+                    throw new AiException(AiErrorCode.FORBIDDEN_SCOPE, "你没有查看该范围数据的权限");
+                }
             }
             if (memberId != null && "SUPER_ADMIN".equals(user.role()) && !access.granted(user.userId(), memberId)) {
                 throw new AiException(AiErrorCode.PERSONAL_ACCESS_REQUIRED, "查看个人明细需要先提交查看申请，审批通过后 24 小时内有效");
