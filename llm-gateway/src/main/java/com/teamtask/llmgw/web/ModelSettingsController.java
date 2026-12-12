@@ -70,14 +70,15 @@ public class ModelSettingsController {
         if (body.apiKey() == null || body.apiKey().isBlank()) {
             throw new GatewayException(400, "CREDENTIAL_REJECTED", "API Key 不能为空");
         }
-        long updatedBy = body.updatedBy() == null ? 0L : body.updatedBy();
-        return credentials.save(null, body.baseUrl(), body.apiKey(), updatedBy);
+        long actorUserId = callers.requireActorUserId(request);
+        long actorTenantId = callers.requireActorTenantId(request);
+        return credentials.save(null, body.baseUrl(), body.apiKey(), actorUserId, actorTenantId);
     }
 
     @PostMapping("/credential/revoke")
     public Map<String, Object> revoke(HttpServletRequest request) {
         callers.requirePlatformAdmin(request);
-        return credentials.revokePlatform(0L);
+        return credentials.revokePlatform(callers.requireActorUserId(request), callers.requireActorTenantId(request));
     }
 
     @PutMapping("/tiers/{tier}")

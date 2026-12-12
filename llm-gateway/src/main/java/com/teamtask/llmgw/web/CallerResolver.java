@@ -43,6 +43,22 @@ public class CallerResolver {
         }
     }
 
+    public long requireActorUserId(HttpServletRequest request) {
+        return requireActor(request).userId;
+    }
+
+    public long requireActorTenantId(HttpServletRequest request) {
+        return requireActor(request).tenantId;
+    }
+
+    private ParsedToken requireActor(HttpServletRequest request) {
+        ParsedToken token = parse(request.getHeader("Authorization"));
+        if (token == null) {
+            throw new GatewayException(401, "UNAUTHORIZED", "凭证变更必须携带已认证操作者");
+        }
+        return token;
+    }
+
     private ParsedToken parse(String authorization) {
         if (authorization == null || authorization.isBlank()) {
             return null;

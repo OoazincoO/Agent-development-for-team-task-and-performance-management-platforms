@@ -28,7 +28,8 @@ management:
 llmgw:
   upstream: ${LLM_GATEWAY_UPSTREAM:mock}
   call-mode: ${LLM_GATEWAY_CALL_MODE:LIVE}
-  auth-mode: ${LLM_GATEWAY_AUTH_MODE:dev}
+  # 不设默认值。dev 只允许 local/test profile，见 AuthModeGuard。
+  auth-mode: ${LLM_GATEWAY_AUTH_MODE:}
   master-key: ${LLM_GATEWAY_MASTER_KEY:}
   master-key-id: ${LLM_GATEWAY_MASTER_KEY_ID:local}
   routing-location: classpath:config/model-routing.yaml
