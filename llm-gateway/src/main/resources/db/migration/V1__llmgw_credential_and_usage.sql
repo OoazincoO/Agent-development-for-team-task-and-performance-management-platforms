@@ -73,7 +73,7 @@ CREATE TABLE obs.llm_usage (
     reasoning_tokens     INT,
     reasoning_content_returned BOOLEAN NOT NULL DEFAULT false,
     repair_retries       SMALLINT      NOT NULL DEFAULT 0 CHECK (repair_retries <= 1),
-    repair_kind          VARCHAR(12),
+    repair_kind          VARCHAR(16),
     schema_valid         BOOLEAN,
     stream_repairing     BOOLEAN       NOT NULL DEFAULT false,
     cost_guard_triggered BOOLEAN       NOT NULL DEFAULT false,

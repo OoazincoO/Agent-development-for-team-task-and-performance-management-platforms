@@ -28,6 +28,15 @@ _APPLY_CALL = re.compile(
     r"\bbiz\.apply_tenant_rls\(\s*'([A-Za-z_][A-Za-z0-9_]*)'\s*,\s*'([A-Za-z_][A-Za-z0-9_]*)'\s*\)",
     re.IGNORECASE,
 )
+_OBS_APPLY_ONE = re.compile(
+    r"\bobs\.apply_tenant_rls\(\s*'([A-Za-z_][A-Za-z0-9_]*)\.([A-Za-z_][A-Za-z0-9_]*)'\s*\)",
+    re.IGNORECASE,
+)
+_OBS_APPLY_TREE = re.compile(
+    r"\bobs\.apply_tenant_rls_tree\(\s*'([A-Za-z_][A-Za-z0-9_]*)\.([A-Za-z_][A-Za-z0-9_]*)'\s*\)",
+    re.IGNORECASE,
+)
+_PARTITION_OF = re.compile(r"\s*PARTITION\s+OF\b", re.IGNORECASE)
 _PASSWORD = re.compile(r"\bPASSWORD\b", re.IGNORECASE)
 _DOLLAR = re.compile(r"\$[A-Za-z0-9_]*\$")
 
@@ -201,6 +210,10 @@ def _create_tables(sql: str) -> list[tuple[str, str, str, bool]]:
             schema = ""
             table = name.group(1) or name.group(2) or ""
             qualified = False
+        # 分区子表没有自己的列清单。RLS 由父表的 apply_tenant_rls_tree 套到子表，
+        # 不能把 FOR VALUES 的括号当成列定义，否则会误报。
+        if _PARTITION_OF.match(rest[name.end() :]):
+            continue
         paren = rest.find("(", name.end())
         if paren < 0:
             continue
@@ -266,6 +279,25 @@ def check_sql(sql: str) -> list[str]:
     if template is not None and not template_ok:
         errors.append("SEC-21: biz.apply_tenant_rls does not enable FORCE RLS with a strict tenant setting")
 
+    obs_template = _function_body(stripped, r"obs\.apply_tenant_rls")
+    obs_template_ok = _template_is_valid(obs_template)
+    if obs_template is not None and not obs_template_ok:
+        errors.append(
+            "SEC-21: obs.apply_tenant_rls does not enable FORCE RLS with a strict tenant setting"
+        )
+    tree_body = _function_body(stripped, r"obs\.apply_tenant_rls_tree")
+    tree_ok = (
+        obs_template_ok
+        and tree_body is not None
+        and re.search(r"\bobs\.apply_tenant_rls\s*\(", tree_body, re.IGNORECASE) is not None
+        and "pg_inherits" in tree_body.lower()
+    )
+    obs_covered: set[tuple[str, str]] = set()
+    if obs_template_ok:
+        obs_covered.update(_OBS_APPLY_ONE.findall(stripped))
+    if tree_ok:
+        obs_covered.update(_OBS_APPLY_TREE.findall(stripped))
+
     applied = {(schema, table) for schema, table in _APPLY_CALL.findall(stripped)}
     loop_covered = _tables_covered_by_rls_loop(stripped)
     visible_sql = _mask_dollar_bodies(stripped)
@@ -276,8 +308,21 @@ def check_sql(sql: str) -> list[str]:
         if not qualified:
             errors.append(f"SEC-21: {display} has tenant_id but is not schema-qualified")
             continue
+        # 跨租户费用表故意带 tenant_id 但不启用 RLS，只靠授权。
+        # 出现 dept_id、user_id 或 feature 就不再豁免，回到普通租户表规则。
+        if (
+            (schema, table) == ("obs", "ops_cost_daily")
+            and not _has_column(body, "dept_id")
+            and not _has_column(body, "user_id")
+            and not _has_column(body, "feature")
+        ):
+            continue
         enable, force, policy_ok = _explicit_rls(stripped, schema, table)
-        covered = (template_ok and (schema, table) in applied) or (schema, table) in loop_covered
+        covered = (
+            (template_ok and (schema, table) in applied)
+            or (schema, table) in loop_covered
+            or (schema, table) in obs_covered
+        )
         if not (enable or covered):
             errors.append(f"SEC-21: {display} is missing ENABLE ROW LEVEL SECURITY")
         if not (force or covered):

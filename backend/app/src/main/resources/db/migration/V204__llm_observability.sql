@@ -1,4 +1,5 @@
 -- AI 调用、工具调用、网关计量、线上评审。
+-- 原草稿 V102__llm_observability.sql，版本改为 V204。
 -- 字段按设计文档 §2.4、§2.5 和 Q6：只用 credential_id，不记 Key 指纹或末四位。
 -- 不建 mode 列。真实模型成功 = degrade_reason IS NULL 且 status = OK，并排除回放。
 -- 线上评审只存分数和固定原因码。
@@ -121,7 +122,7 @@ CREATE TABLE obs.llm_usage (
     embed_input_count   INT,
     queue_ms            INT,
     repair_retries      SMALLINT      NOT NULL DEFAULT 0,
-    repair_kind         VARCHAR(12),
+    repair_kind         VARCHAR(16),
     schema_valid        BOOLEAN,
     stream_repairing    BOOLEAN       NOT NULL DEFAULT false,
     cost_guard_triggered BOOLEAN      NOT NULL DEFAULT false,
@@ -165,6 +166,7 @@ CREATE TABLE obs.llm_usage (
     CONSTRAINT chk_llm_usage_cache_type CHECK (
         cache_type IS NULL OR cache_type IN ('EXACT', 'SEMANTIC')
     ),
+    -- BUSINESS_RULE 有 13 个字符，VARCHAR(12) 写不进去。
     CONSTRAINT chk_llm_usage_repair_kind CHECK (
         repair_kind IS NULL OR repair_kind IN ('SCHEMA', 'BUSINESS_RULE', 'BOTH')
     ),
