@@ -20,6 +20,7 @@ export interface MockState {
   failures: Map<string, FailureRecord>;
   idempotency: Map<string, unknown>;
   captchas: Map<string, { code: string; expiresAt: number }>;
+  usedOtps: Map<string, { code: string; expiresAt: number }>;
 }
 
 function isoDay(offset: number): string {
@@ -250,6 +251,7 @@ function createState(): MockState {
     failures: new Map(),
     idempotency: new Map(),
     captchas: new Map(),
+    usedOtps: new Map(),
   };
 }
 

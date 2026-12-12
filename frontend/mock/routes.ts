@@ -103,6 +103,11 @@ async function handleLogin(req: IncomingMessage, res: ServerResponse): Promise<v
     const otp = readString(body.otp).trim();
     if (!otp) throw new HttpError(401, 'TOTP_REQUIRED', '需要二次验证');
     if (!/^\d{6}$/.test(otp)) throw new HttpError(401, 'TOTP_INVALID', '动态验证码不正确');
+    const used = state.usedOtps.get(account.id);
+    if (used && used.expiresAt > Date.now() && used.code === otp) {
+      throw new HttpError(401, 'TOTP_REUSED', '二次验证码已使用');
+    }
+    state.usedOtps.set(account.id, { code: otp, expiresAt: Date.now() + 90_000 });
   }
   if (!account) {
     const count = (failure?.count ?? 0) + 1;

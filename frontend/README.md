@@ -54,7 +54,7 @@ VITE_MULTI_TENANT=false VITE_DEFAULT_TENANT_CODE=demo npm run build
 | `demo` | `employee@example.com` | `demo-pass` | 员工林晓       |
 | `demo` | `leader@example.com`   | `demo-pass` | 研发部主管周衡 |
 
-`admin@example.com` 使用同一口令。mock 会先返回 `TOTP_REQUIRED`，再提交任意 6 位数字即可进入。这些账号只写在本文和 `.env.development` 对应的本地 mock，不会打进生产包。
+`admin@example.com` 使用同一口令。mock 会先返回 `TOTP_REQUIRED`，再提交任意 6 位数字即可进入。同一 6 位数字在 90 秒内再次提交会返回 `TOTP_REUSED`。这些账号只写在本文和 `.env.development` 对应的本地 mock，不会打进生产包。
 
 连续 5 次密码错误锁定 15 分钟。第 3 次失败起要验证码，验证码来自 `GET /api/v1/auth/captcha`。重启 `npm run dev` 会清掉锁定和任务改动。
 
@@ -86,7 +86,7 @@ VITE_MULTI_TENANT=false VITE_DEFAULT_TENANT_CODE=demo npm run build
 - 退出是 `POST /api/v1/auth/logout`，不需要有效的访问令牌。请求带刷新 Cookie 和 `X-CSRF-Token`，服务端吊销整条令牌族、清掉两个 Cookie，返回 204。前端随后清掉内存中的访问令牌。
 - 只有已经有 `csrf_token` 时，路由才会尝试一次刷新。多个标签用 Web Locks 和 BroadcastChannel 协调，避免同时刷新触发令牌复用。
 - 登录、刷新、退出不带 `Idempotency-Key`。任务状态迁移必须带，请求体是 `{ version, reason?, closeReason? }`。
-- 管理员登录在 `TOTP_REQUIRED` 后补填 6 位 `otp`。`TOTP_INVALID` 会清空验证码。错误提示带 `traceId`。
+- 管理员登录在 `TOTP_REQUIRED` 后补填 6 位 `otp`。`TOTP_INVALID` 会清空验证码。`TOTP_REUSED` 也会清空，并提示等待下一个验证码，不沿用验证码错误的文案。错误提示带 `traceId`。
 
 ## 对接时要换掉的 mock
 

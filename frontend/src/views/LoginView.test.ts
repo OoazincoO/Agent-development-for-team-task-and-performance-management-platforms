@@ -130,6 +130,26 @@ describe('LoginView tenant modes', () => {
     expect(wrapper.text()).toContain('追踪号 trace-2');
   });
 
+  it('clears the one-time code and asks to wait when TOTP_REUSED', async () => {
+    vi.stubEnv('VITE_MULTI_TENANT', 'false');
+    vi.stubEnv('VITE_DEFAULT_TENANT_CODE', 'acme');
+    vi.mocked(loginRequest)
+      .mockRejectedValueOnce(new ApiError('需要二次验证', 401, 'TOTP_REQUIRED', 'trace-1', []))
+      .mockRejectedValueOnce(new ApiError('二次验证码已使用', 401, 'TOTP_REUSED', 'trace-reused', []));
+    const wrapper = mountLogin();
+    await submit(wrapper, 'admin@company.test', 'secret-pass');
+    await wrapper.get('input[autocomplete="one-time-code"]').setValue('123456');
+    await wrapper.get('form').trigger('submit');
+    await flushPromises();
+
+    expect(
+      (wrapper.get('input[autocomplete="one-time-code"]').element as HTMLInputElement).value,
+    ).toBe('');
+    expect(wrapper.text()).toContain('验证码已使用，请等下一个验证码（追踪号 trace-reused）');
+    expect(wrapper.text()).not.toContain('动态验证码不正确');
+    expect(wrapper.text()).not.toContain('二次验证码已使用');
+  });
+
   it('shows a config error instead of submitting an empty tenant code', async () => {
     vi.stubEnv('VITE_MULTI_TENANT', 'false');
     vi.stubEnv('VITE_DEFAULT_TENANT_CODE', '');

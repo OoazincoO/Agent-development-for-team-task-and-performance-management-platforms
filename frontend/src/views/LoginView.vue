@@ -61,6 +61,16 @@ async function loadCaptcha() {
   captchaUrl.value = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(captcha.imageSvg)}`;
 }
 
+function loginErrorMessage(err: unknown): string {
+  if (err instanceof ApiError && err.code === 'TOTP_REUSED') {
+    return formatApiError(
+      new ApiError('验证码已使用，请等下一个验证码', err.status, err.code, err.traceId, err.details),
+      '登录失败',
+    );
+  }
+  return formatApiError(err, '登录失败');
+}
+
 async function submit() {
   const valid = await formRef.value?.validate().catch(() => false);
   if (!valid) return;
@@ -84,10 +94,14 @@ async function submit() {
     });
     await router.push(safeInternalPath(route.query.redirect));
   } catch (err) {
-    error.value = formatApiError(err, '登录失败');
+    error.value = loginErrorMessage(err);
     if (err instanceof ApiError) {
       if (err.code === 'TOTP_REQUIRED') needsOtp.value = true;
       if (err.code === 'TOTP_INVALID') {
+        needsOtp.value = true;
+        form.otp = '';
+      }
+      if (err.code === 'TOTP_REUSED') {
         needsOtp.value = true;
         form.otp = '';
       }
