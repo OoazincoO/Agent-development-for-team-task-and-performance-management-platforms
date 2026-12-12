@@ -66,6 +66,20 @@ jobs:
       - name: Python syntax check
         run: python3 -m compileall -q eval/scorers eval/tools
 
+  llm-gateway:
+    name: llm-gateway
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+      - name: Test llm-gateway
+        working-directory: llm-gateway
+        run: mvn -B -ntp verify
+
   # backend 仍由 feat/backend-foundation 单独接入。这里不要启用，避免 main 上缺少构建文件时失败。
   # backend:
   #   name: backend
@@ -112,3 +126,46 @@ jobs:
           VITE_DEFAULT_TENANT_CODE: ci-tenant
           VITE_USE_MOCK: "false"
         run: npm run build && node scripts/check-dist.mjs
+
+  security-db-tests:
+    name: security-db-tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: local-demo-only
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install PostgreSQL client and test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client
+          python -m pip install -r backend/src/test/security_db/requirements.txt
+
+      - name: Fetch foundation migrations from PR 7
+        run: git fetch origin feat/backend-foundation
+
+      - name: Run RLS and audit chain tests
+        env:
+          PGHOST: localhost
+          PGPORT: "5432"
+          PGUSER: postgres
+          PGPASSWORD: local-demo-only
+          PGADMIN_DATABASE: postgres
+        run: python -m pytest -q -p no:cacheprovider backend/src/test/security_db
