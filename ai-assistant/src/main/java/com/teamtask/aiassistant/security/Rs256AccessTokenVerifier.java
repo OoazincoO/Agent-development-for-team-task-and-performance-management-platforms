@@ -15,6 +15,7 @@ import java.util.Base64;
 import java.util.Collection;
 import java.util.LinkedHashSet;
 import java.util.Set;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Conditional;
 import org.springframework.stereotype.Component;
 
@@ -25,6 +26,7 @@ public class Rs256AccessTokenVerifier implements AccessTokenVerifier {
     private final PublicKey publicKey;
     private final String issuer;
 
+    @Autowired
     public Rs256AccessTokenVerifier(AiProperties properties) {
         this(load(properties.getSecurity().getJwt().getPublicKeyPath()), properties.getSecurity().getJwt().getIssuer());
     }

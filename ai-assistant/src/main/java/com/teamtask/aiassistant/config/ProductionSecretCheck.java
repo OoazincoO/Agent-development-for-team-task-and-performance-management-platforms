@@ -23,6 +23,7 @@ public class ProductionSecretCheck implements EnvironmentPostProcessor, Ordered 
         if (Profiles.localOrTestOnly(environment)) {
             return;
         }
+        requireJdbcAuditSink(environment);
         requireSecret(environment, "ai.draft-key", "AI_DRAFT_KEY", DEMO_DRAFT_KEY);
         requireSecret(environment, "spring.datasource.password", "数据库口令", DEMO_PASSWORD);
         requireSecret(environment, "spring.flyway.password", "Flyway 口令", DEMO_PASSWORD);
@@ -38,6 +39,15 @@ public class ProductionSecretCheck implements EnvironmentPostProcessor, Ordered 
     @Override
     public int getOrder() {
         return Ordered.LOWEST_PRECEDENCE;
+    }
+
+    private static void requireJdbcAuditSink(Environment environment) {
+        String sink = environment.getProperty("ai.audit.sink");
+        if (sink != null && "jdbc".equals(sink.trim())) {
+            return;
+        }
+        String shown = sink == null || sink.isBlank() ? "未配置" : sink.trim();
+        throw new IllegalStateException("非 local/test 必须把 ai.audit.sink 设为 jdbc，当前为 " + shown + "，拒绝启动");
     }
 
     private static void requirePresent(Environment environment, String property, String label) {

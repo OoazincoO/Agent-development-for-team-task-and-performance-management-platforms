@@ -63,6 +63,7 @@ ai:
     password: ${AI_JOB_DB_PASSWORD:}
   trace:
     sink: ${AI_TRACE_SINK:log}
+  # 默认 log 只给 local/test。非 local/test 必须显式设为 jdbc，否则 ProductionSecretCheck 拒绝启动。
   audit:
     sink: ${AI_AUDIT_SINK:log}
   timeout:

@@ -22,7 +22,8 @@ class ProductionSecretCheckTest {
                 "--server.port=0",
                 "--ai.gateway.mode=http",
                 "--ai.business.mode=http",
-                "--ai.obo.token-exchange-url=https://auth.example/token"));
+                "--ai.obo.token-exchange-url=https://auth.example/token",
+                "--ai.audit.sink=jdbc"));
         assertTrue(chain(ex).contains("未配置"), chain(ex));
     }
 
@@ -41,7 +42,8 @@ class ProductionSecretCheckTest {
                 "--ai.security.jwt.public-key-path=/tmp/jwt-public.pem",
                 "--ai.gateway.mode=http",
                 "--ai.business.mode=http",
-                "--ai.obo.token-exchange-url=https://auth.example/token"));
+                "--ai.obo.token-exchange-url=https://auth.example/token",
+                "--ai.audit.sink=jdbc"));
         assertTrue(chain(ex).contains("示例"), chain(ex));
     }
 
