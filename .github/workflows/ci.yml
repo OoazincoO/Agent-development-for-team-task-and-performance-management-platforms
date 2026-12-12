@@ -80,8 +80,7 @@ jobs:
         working-directory: llm-gateway
         run: mvn -B -ntp verify
 
-  # backend / frontend 仍是占位，不要让当前骨架因为缺少 pom.xml 或 package.json 失败。
-  #
+  # backend 仍由 feat/backend-foundation 单独接入。这里不要启用，避免 main 上缺少构建文件时失败。
   # backend:
   #   name: backend
   #   runs-on: ubuntu-latest
@@ -93,17 +92,40 @@ jobs:
   #         java-version: "21"
   #     - run: ./mvnw -q verify
   #       working-directory: backend
-  #
-  # frontend:
-  #   name: frontend
-  #   runs-on: ubuntu-latest
-  #   steps:
-  #     - uses: actions/checkout@v4
-  #     - uses: actions/setup-node@v4
-  #       with:
-  #         node-version: "22"
-  #     - run: npm ci && npm run build
-  #       working-directory: frontend
+
+  frontend:
+    name: frontend
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Test
+        run: npm test
+
+      - name: Build
+        env:
+          VITE_MULTI_TENANT: "false"
+          VITE_DEFAULT_TENANT_CODE: ci-tenant
+          VITE_USE_MOCK: "false"
+        run: npm run build && node scripts/check-dist.mjs
 
   security-db-tests:
     name: security-db-tests

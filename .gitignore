@@ -32,10 +32,11 @@ htmlcov/
 .venv/
 venv/
 
-# 密钥与本地环境。不要忽略 .env.example
+# 密钥与本地环境。不要忽略示例文件和已提交的开发默认值。
 .env
 .env.*
 !.env.example
+!.env.development
 
 # IDE
 .vscode/
