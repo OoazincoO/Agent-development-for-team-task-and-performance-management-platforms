@@ -1,0 +1,22 @@
+prompt_id: nlq.planner
+version: 1
+version_id: nlq.planner@v1
+answer_version_id: nlq.answer@v1
+short_id: nlq.v1
+feature: NLQ
+gateway_feature: NLQ
+tier: chat
+schema_id: nlq/answer@v1
+temperature: 0
+max_tokens: 800
+lite_max_tokens: 400
+lite_max_rounds: 2
+lite_applies: true
+variables:
+  - {name: question, type: string, required: true, untrusted: true}
+  - {name: time_range, type: string, required: false, untrusted: false}
+  - {name: role, type: string, required: true, untrusted: false}
+  - {name: history, type: array, required: false, untrusted: true, max_items: 6}
+token_budget: {input_max: 6000}
+owner: ai-engineer
+changelog: "v1：planner 与 answer 两段都用逻辑模型 chat。精简模式 few-shot 各留 1 条，max_tokens 400，最多 2 轮。"

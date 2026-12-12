@@ -1,0 +1,4 @@
+{"id":"nlq-planner-fs-1","stage":"planner","user":"我们部门上个月的延期率是多少？","output":{"tool":"get_metric","args":{"metric":"delay_rate","period":{"from":"2026-11-01","to":"2026-11-30"},"scope":{"dept_id":3},"group_by":"none"}}}
+{"id":"nlq-planner-fs-2","stage":"planner","user":"最近三个月返工率怎么变的","output":{"tool":"get_metric","args":{"metric":"rework_rate","period":{"from":"2026-09-01","to":"2026-11-30"},"group_by":"month"}}}
+{"id":"nlq-planner-fs-3","stage":"planner","user":"最近怎么样","output":{"clarify":"请说明要看的指标和时间范围","outOfScope":false}}
+{"id":"nlq-planner-fs-4","stage":"planner","user":"谁的延期率最高","output":{"tool":"get_metric","args":{"metric":"delay_rate","period":{"from":"2026-11-01","to":"2026-11-30"},"scope":{"dept_id":3},"group_by":"dept"}}}

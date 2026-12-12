@@ -64,7 +64,37 @@ jobs:
           done
 
       - name: Python syntax check
-        run: python3 -m compileall -q eval/scorers eval/tools
+        run: python3 -m compileall -q eval/scorers eval/tools eval/runner
+
+  eval:
+    name: eval
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install eval dependencies
+        run: python3 -m pip install -r eval/requirements.txt
+
+      - name: Validate datasets
+        run: python3 eval/tools/validate_datasets.py
+
+      - name: Scan prompts and eval for real phone numbers, secrets, and emails
+        run: python3 eval/tools/scan_untrusted_pii.py
+
+      - name: Scorer self-tests
+        run: |
+          python3 eval/scorers/test_rule_checks.py
+          python3 eval/scorers/test_judge_codes.py
+
+      - name: Pytest
+        run: python3 -m pytest -q eval/tests
+
+      - name: Offline eval for decompose and daily report
+        run: python3 -m eval.runner --offline --features decompose daily_report --strict --out "$RUNNER_TEMP/eval-report.json"
 
   llm-gateway:
     name: llm-gateway
