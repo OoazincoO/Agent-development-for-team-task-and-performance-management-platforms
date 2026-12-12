@@ -49,5 +49,26 @@ services:
       timeout: 10s
       retries: 10
 
+  llm-gateway:
+    build:
+      context: ../llm-gateway
+    image: teamtask/llm-gateway:local
+    environment:
+      SPRING_PROFILES_ACTIVE: postgres
+      LLM_GATEWAY_UPSTREAM: ${LLM_GATEWAY_UPSTREAM:-mock}
+      LLM_GATEWAY_CALL_MODE: ${LLM_GATEWAY_CALL_MODE:-LIVE}
+      LLM_GATEWAY_MASTER_KEY: ${LLM_GATEWAY_MASTER_KEY:-}
+      LLM_GATEWAY_MASTER_KEY_ID: ${LLM_GATEWAY_MASTER_KEY_ID:-local}
+      LLM_GATEWAY_BASE_URL_ALLOWLIST: ${LLM_GATEWAY_BASE_URL_ALLOWLIST:-https://api.deepseek.com}
+      DEEPSEEK_BASE_URL: ${DEEPSEEK_BASE_URL:-https://api.deepseek.com}
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-teamtask}
+      POSTGRES_USER: ${POSTGRES_USER:-teamtask}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-local-demo-only}
+    ports:
+      - "${LLM_GATEWAY_PORT:-8081}:8081"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
 volumes:
   postgres_data:

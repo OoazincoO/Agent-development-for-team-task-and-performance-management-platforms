@@ -7,6 +7,7 @@
 - PostgreSQL 16，镜像 `pgvector/pgvector:pg16`。业务迁移会执行 `CREATE EXTENSION vector`
 - Redis
 - RabbitMQ（含管理界面端口）
+- `llm-gateway`：用仓库里的 Dockerfile 构建。默认 `LLM_GATEWAY_UPSTREAM=mock`，不访问 DeepSeek。数据库迁移在网关启动时执行
 
 `observability/` 留给以后的演示观测组件，目前没有服务定义。
 
