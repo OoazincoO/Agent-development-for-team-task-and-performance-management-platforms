@@ -27,12 +27,12 @@ public class CredentialService {
     private final GatewayProperties properties;
     private final UpstreamHealth upstreamHealth;
     private final ObjectProvider<PlatformTransactionManager> transactions;
-    private final CredentialAudit audit;
+    private final CredentialAuditSink audit;
 
     public CredentialService(ModelCredentialRepository repository, EnvelopeCipher cipher, MasterKeys masterKeys,
                              CredentialVerifier verifier, RuntimeSettings settings, GatewayProperties properties,
                              UpstreamHealth upstreamHealth, ObjectProvider<PlatformTransactionManager> transactions,
-                             CredentialAudit audit) {
+                             CredentialAuditSink audit) {
         this.repository = repository;
         this.cipher = cipher;
         this.masterKeys = masterKeys;

@@ -83,7 +83,7 @@ curl -s -X PUT localhost:8081/admin/v1/model-settings/tiers/chat \
 
 - Flyway 历史表是 `llmgw.flyway_history_llmgw`（`spring.flyway.default-schema=llmgw`、`spring.flyway.table=flyway_history_llmgw`），不使用默认的 `flyway_schema_history`，因此可以和后端底座的 `public.flyway_schema_history` 写在同一个库里。
 - `llmgw.model_credential`：`tenant_id` 为空表示平台默认。API Key 用每行独立的 DEK 做 AES-256-GCM，DEK 再用环境变量里的主密钥包一层。`dek_ciphertext` 的前 12 字节是 DEK 的 GCM IV（设计表没有单独的 `dek_iv` 列）。
-- 凭证新增、更换、吊销、校验失败都经 `CredentialAudit.append` 写审计。postgres profile 调用已合入的 `audit.append_audit_log`（backend `V200`），调用前 `set_config('app.tenant_id', 操作者租户, true)`。detail 只有 `key_last4`。`V2__grant_llmgw_audit_append.sql` 在角色 `llmgw_rw` 和该函数都已存在时授予 `EXECUTE`，不授予审计表读写。角色要在 Flyway 事务外预先创建。
+- 凭证新增、更换、吊销、校验失败都经 `CredentialAuditSink` 记一条结构化日志，只含事件类型、已认证操作者、Key 末 4 位和时间。`audit.audit_log` 仍由未合入的 #7 创建，所以现在不调用 `audit.append_audit_log`，也不加授权迁移。#7 合入后把这个实现换成对该函数的调用。
 - `llmgw.model_setting`：配置版本。
 - `obs.llm_usage`：本版是非分区表，字段按可观测文档 Q6 命名。不存 Key 明文、指纹或末四位。不设 `mode` 列；降级看 `degrade_reason`。
 

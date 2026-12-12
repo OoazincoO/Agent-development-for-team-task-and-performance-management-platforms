@@ -35,9 +35,8 @@ class FlywayHistoryCoexistenceTest {
             assertThat(script(database, "public.flyway_schema_history")).contains("backend_marker");
             assertThat(version(database, "llmgw.flyway_history_llmgw")).isEqualTo("1");
             assertThat(script(database, "llmgw.flyway_history_llmgw")).contains("llmgw_credential_and_usage");
-            assertThat(queryString(database, "SELECT script FROM llmgw.flyway_history_llmgw WHERE version = '2'")).contains("grant_llmgw_audit_append");
             assertThat(migrationCount(database, "public.flyway_schema_history")).isEqualTo(1);
-            assertThat(migrationCount(database, "llmgw.flyway_history_llmgw")).isEqualTo(2);
+            assertThat(migrationCount(database, "llmgw.flyway_history_llmgw")).isEqualTo(1);
             assertThat(regclass(database, "public.flyway_history_llmgw")).isNull();
             assertThat(regclass(database, "llmgw.flyway_schema_history")).isNull();
             assertThat(count(database, "public.backend_marker")).isEqualTo(1);

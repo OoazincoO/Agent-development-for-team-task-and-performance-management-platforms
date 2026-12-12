@@ -1,8 +1,13 @@
 package com.teamtask.llmgw.web;
 
-import com.teamtask.llmgw.credential.CredentialAuditEvent;
 import com.teamtask.llmgw.credential.CredentialService;
+import com.teamtask.llmgw.credential.LoggingCredentialAuditSink;
 import com.teamtask.llmgw.usage.LlmUsageRecord;
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
+import org.slf4j.LoggerFactory;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.MediaType;
@@ -302,6 +307,12 @@ class GatewayApiTest extends GatewayWebTest {
 
     @Test
     void credentialChangesAreAuditedWithLast4AndAuthenticatedActor() throws Exception {
+        Logger auditLog = (Logger) LoggerFactory.getLogger(LoggingCredentialAuditSink.class);
+        auditLog.setLevel(Level.INFO);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        auditLog.addAppender(appender);
+        try {
         String created = mockMvc.perform(put("/admin/v1/model-settings/credential")
                         .contentType(MediaType.APPLICATION_JSON)
                         .header("X-Actor-Role", "PLATFORM_ADMIN")
@@ -337,25 +348,23 @@ class GatewayApiTest extends GatewayWebTest {
                         .header("Authorization", "Bearer dev:1:-:42:USER"))
                 .andExpect(status().isOk());
 
-        assertThat(credentialAudit.events()).extracting(CredentialAuditEvent::action).containsExactly(
-                CredentialAuditEvent.CREATED,
-                CredentialAuditEvent.REPLACED,
-                CredentialAuditEvent.VERIFY_FAILED,
-                CredentialAuditEvent.REVOKED);
-        assertThat(credentialAudit.events()).allSatisfy(event -> {
-            assertThat(event.actorUserId()).isEqualTo(42L);
-            assertThat(event.tenantId()).isEqualTo(1L);
-            assertThat(event.detailJson()).doesNotContain(KEY);
-            assertThat(event.detailJson()).doesNotContain("sk-test-not-a-real-key-wxyz");
-            assertThat(event.detailJson()).doesNotContain("sk-invalid-other-zzzz");
-            assertThat(event.detailJson()).doesNotContain("ciphertext");
-            assertThat(event.detailJson()).doesNotContain("fingerprint");
-            assertThat(event.keyLast4()).hasSize(4);
+        var lines = appender.list.stream().map(ILoggingEvent::getFormattedMessage).toList();
+        assertThat(lines).hasSize(4);
+        assertThat(lines.get(0)).contains("action=MODEL_KEY_CREATED").contains("actor_user_id=42").contains("key_last4=abcd").contains("at=");
+        assertThat(lines.get(1)).contains("action=MODEL_KEY_REPLACED").contains("actor_user_id=42").contains("key_last4=wxyz");
+        assertThat(lines.get(2)).contains("action=MODEL_KEY_VERIFY_FAILED").contains("actor_user_id=42").contains("key_last4=zzzz");
+        assertThat(lines.get(3)).contains("action=MODEL_KEY_REVOKED").contains("actor_user_id=42").contains("key_last4=wxyz");
+        assertThat(lines).allSatisfy(line -> {
+            assertThat(line).doesNotContain(KEY);
+            assertThat(line).doesNotContain("sk-test-not-a-real-key-wxyz");
+            assertThat(line).doesNotContain("sk-invalid-other-zzzz");
+            assertThat(line).doesNotContain("999");
+            assertThat(line).doesNotContain("ciphertext");
+            assertThat(line).doesNotContain("fingerprint");
         });
-        assertThat(credentialAudit.events().get(0).detailJson()).isEqualTo("{\"key_last4\":\"abcd\"}");
-        assertThat(credentialAudit.events().get(1).detailJson()).isEqualTo("{\"key_last4\":\"wxyz\"}");
-        assertThat(credentialAudit.events().get(2).detailJson()).isEqualTo("{\"key_last4\":\"zzzz\"}");
-        assertThat(credentialAudit.events().get(3).detailJson()).isEqualTo("{\"key_last4\":\"wxyz\"}");
+        } finally {
+            auditLog.detachAppender(appender);
+        }
     }
 
     @Test
