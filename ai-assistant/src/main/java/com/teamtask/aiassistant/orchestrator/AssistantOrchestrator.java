@@ -4,6 +4,8 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.teamtask.aiassistant.audit.AuditEvent;
+import com.teamtask.aiassistant.audit.AuditSink;
 import com.teamtask.aiassistant.config.AiProperties;
 import com.teamtask.aiassistant.draft.DraftService;
 import com.teamtask.aiassistant.error.AiErrorCode;
@@ -25,15 +27,15 @@ import com.teamtask.aiassistant.guardrail.Guardrails.SchemaValidator;
 import com.teamtask.aiassistant.prompt.PromptComposer;
 import com.teamtask.aiassistant.prompt.PromptComposer.PromptParts;
 import com.teamtask.aiassistant.security.DelegationToken;
-import com.teamtask.aiassistant.security.TokenExchange;
+import com.teamtask.aiassistant.security.OboTokenProvider;
 import com.teamtask.aiassistant.security.UserPrincipal;
 import com.teamtask.aiassistant.support.Hashes;
 import com.teamtask.aiassistant.support.Ids;
 import com.teamtask.aiassistant.tool.Tooling.ToolContext;
 import com.teamtask.aiassistant.tool.Tooling.ToolExecutor;
 import com.teamtask.aiassistant.tool.Tooling.ToolResult;
+import com.teamtask.aiassistant.trace.AiTraceSink;
 import com.teamtask.aiassistant.trace.TraceSession;
-import com.teamtask.aiassistant.trace.TraceStore;
 import com.teamtask.aiassistant.web.SseWriter;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Timer;
@@ -49,6 +51,12 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.slf4j.Logger;
@@ -64,7 +72,8 @@ public class AssistantOrchestrator {
     private final AiProperties properties;
     private final ObjectMapper mapper;
     private final Clock clock;
-    private final TokenExchange tokenExchange;
+    private final OboTokenProvider tokenExchange;
+    private final AuditSink audit;
     private final ToolExecutor tools;
     private final PromptComposer prompts;
     private final SchemaValidator schemas;
@@ -76,18 +85,20 @@ public class AssistantOrchestrator {
     private final LlmGatewayClient gateway;
     private final RuleTemplates templates;
     private final DraftService drafts;
-    private final TraceStore traces;
+    private final AiTraceSink traces;
     private final MeterRegistry meters;
 
-    public AssistantOrchestrator(AiProperties properties, ObjectMapper mapper, Clock clock, TokenExchange tokenExchange,
+    public AssistantOrchestrator(AiProperties properties, ObjectMapper mapper, Clock clock, OboTokenProvider tokenExchange,
                                  ToolExecutor tools, PromptComposer prompts, SchemaValidator schemas,
                                  DecomposeRules decomposeRules, DailyRules dailyRules, InjectionScanner injection,
                                  PseudonymizerFactory pseudonyms, GatewaySessions sessions, LlmGatewayClient gateway,
-                                 RuleTemplates templates, DraftService drafts, TraceStore traces, MeterRegistry meters) {
+                                 RuleTemplates templates, DraftService drafts, AiTraceSink traces, AuditSink audit,
+                                 MeterRegistry meters) {
         this.properties = properties;
         this.mapper = mapper;
         this.clock = clock;
         this.tokenExchange = tokenExchange;
+        this.audit = audit;
         this.tools = tools;
         this.prompts = prompts;
         this.schemas = schemas;
@@ -103,13 +114,15 @@ public class AssistantOrchestrator {
         this.meters = meters;
     }
 
-    public void split(Long taskId, String title, String description, UserPrincipal user, String scenario, SseWriter sse, String traceId) {
+    public void split(Long taskId, String title, String description, UserPrincipal user, String scenario, SseWriter sse,
+                      String traceId, String subjectToken, String requestId) {
         Instant started = clock.instant();
+        Deadline deadline = Deadline.after(clock, properties.getTimeout().getDecompose());
         TraceSession trace = new TraceSession();
         String status = "ERROR";
         try {
-            DelegationToken token = tokenExchange.exchange(user, Set.of("task:read"), traceId, Duration.ofMinutes(5));
-            ToolContext ctx = new ToolContext(user, token, "DECOMPOSE", trace, scenario);
+            DelegationToken token = tokenExchange.exchange(user, subjectToken, Set.of("task:read"), traceId, Duration.ofMinutes(5));
+            ToolContext ctx = new ToolContext(user, token, "DECOMPOSE", trace, scenario, deadline);
             JsonNode task = loadTask(taskId, title, description, user, ctx);
             if (task.path("suppressed").asBoolean(false)) {
                 throw new AiException(AiErrorCode.SAMPLE_SUPPRESSED, "样本不足，不展示比例");
@@ -136,14 +149,14 @@ public class AssistantOrchestrator {
             LocalDate due = task.hasNonNull("dueDate") ? LocalDate.parse(task.get("dueDate").asText()) : null;
             PromptParts prompt = prompts.decompose(maskedTask.toString(), maskedSimilar, today.toString(),
                     Integer.toString(weekdays(today, due)));
-            prepareTrace(trace, "decompose.system", properties.getPrompt().getDecomposeVersion(), prompt, taskId(task, taskId));
+            prepareTrace(trace, "decompose", prompts.versionId("DECOMPOSE"), prompt, taskId(task, taskId));
             List<JsonNode> streamed = new ArrayList<>();
             JsonArraySplitter splitter = new JsonArraySplitter("subtasks");
             AtomicInteger ttft = new AtomicInteger(-1);
             long callStart = System.nanoTime();
-            ModelRequest modelRequest = modelRequest("DECOMPOSE", properties.getPrompt().getDecomposeVersion(),
+            ModelRequest modelRequest = modelRequest("DECOMPOSE", prompts.versionId("DECOMPOSE"),
                     "decompose/output@v1", prompt, token, traceId, scenario, taskId(task, taskId), 0.3, 2000);
-            GatewayCompletion completion = sessions.call(modelRequest, properties.getTimeout().getDecompose(),
+            GatewayCompletion completion = sessions.call(modelRequest, deadline.instant(),
                     properties.getTimeout().getIdle(), new StreamListener() {
                         @Override
                         public void onDelta(String text) {
@@ -172,7 +185,7 @@ public class AssistantOrchestrator {
                 emitDecompose(sse, payload);
             } else {
                 payload = parseObject(completion.content());
-                if (!schemas.validate("prompts/decompose/schemas/output@v1.json", payload).isEmpty()) {
+                if (!schemas.validate(prompts.schemaClasspath("DECOMPOSE"), payload).isEmpty()) {
                     throw new AiException(AiErrorCode.SCHEMA_INVALID, "生成结果未通过校验，请手动拆解");
                 }
                 Set<String> allowed = new java.util.HashSet<>();
@@ -182,10 +195,10 @@ public class AssistantOrchestrator {
                 warnings.addAll(decomposeRules.hourWarnings(payload, parentHours));
                 List<Violation> violations = decomposeRules.check(payload, task.path("priority").asText(null));
                 if (!violations.isEmpty()) {
-                    payload = repair("DECOMPOSE", completion, violations, token, traceId, scenario, trace, sse);
+                    payload = repair("DECOMPOSE", completion, violations, token, traceId, scenario, trace, sse, deadline);
                     warnings.addAll(decomposeRules.stripUnknownRefs(payload, allowed));
                     if (!decomposeRules.check(payload, task.path("priority").asText(null)).isEmpty()
-                            || !schemas.validate("prompts/decompose/schemas/output@v1.json", payload).isEmpty()) {
+                            || !schemas.validate(prompts.schemaClasspath("DECOMPOSE"), payload).isEmpty()) {
                         throw new AiException(AiErrorCode.SCHEMA_INVALID, "生成结果未通过校验，请手动拆解");
                     }
                     emitDecompose(sse, payload);
@@ -195,17 +208,17 @@ public class AssistantOrchestrator {
             }
             payload = (ObjectNode) mapper.readTree(mask.restore(payload.toString()));
             long draftId = saveDraft(user, "DECOMPOSE", "TASK", taskId(task, taskId), payload, warnings,
-                    "decompose/output@v1", properties.getPrompt().getDecomposeVersion(), trace, traceId, null);
+                    "decompose/output@v1", prompts.versionId("DECOMPOSE"), trace, traceId, null);
             finishOk(trace, draftId, "PENDING");
             traces.save(user, traceId, "DECOMPOSE", trace, started, clock.instant());
             sse.done(done(draftId, traceId, referenceIds(payload), warnings, simplified, trace.degradeReason()));
             status = "OK";
         } catch (AiException ex) {
-            fail(user, traceId, "DECOMPOSE", trace, started, sse, ex);
+            fail(user, traceId, requestId, "DECOMPOSE", trace, started, sse, ex);
             status = ex.code().name();
         } catch (Exception ex) {
             log.warn("decompose failed: {}", ex.getClass().getSimpleName());
-            fail(user, traceId, "DECOMPOSE", trace, started, sse,
+            fail(user, traceId, requestId, "DECOMPOSE", trace, started, sse,
                     new AiException(AiErrorCode.UPSTREAM_UNAVAILABLE, "生成失败，请稍后重试或手动拆解"));
             status = "ERROR";
         } finally {
@@ -214,15 +227,17 @@ public class AssistantOrchestrator {
         }
     }
 
-    public void daily(String reportDate, UserPrincipal user, String scenario, SseWriter sse, String traceId) {
+    public void daily(String reportDate, UserPrincipal user, String scenario, SseWriter sse, String traceId,
+                      String subjectToken, String requestId) {
         Instant started = clock.instant();
+        Deadline deadline = Deadline.after(clock, properties.getTimeout().getDaily());
         TraceSession trace = new TraceSession();
         String status = "ERROR";
         try {
             LocalDate date = reportDate == null || reportDate.isBlank()
                     ? LocalDate.now(clock) : LocalDate.parse(reportDate);
-            DelegationToken token = tokenExchange.exchange(user, Set.of("task:read", "report:read"), traceId, Duration.ofMinutes(5));
-            ToolContext ctx = new ToolContext(user, token, "DAILY_REPORT", trace, scenario);
+            DelegationToken token = tokenExchange.exchange(user, subjectToken, Set.of("task:read", "report:read"), traceId, Duration.ofMinutes(5));
+            ToolContext ctx = new ToolContext(user, token, "DAILY_REPORT", trace, scenario, deadline);
             ObjectNode search = mapper.createObjectNode().put("status", "IN_PROGRESS");
             tools.execute("search_tasks", search, ctx);
             ObjectNode activityArgs = mapper.createObjectNode().put("date", date.toString());
@@ -236,17 +251,17 @@ public class AssistantOrchestrator {
             boolean simplified = false;
             if (activity.path("activities").isEmpty()) {
                 payload = templates.daily(activity);
-                trace.prompt("daily_report.system", properties.getPrompt().getDailyVersion());
+                trace.prompt("daily_report", prompts.versionId("DAILY_REPORT"));
                 trace.models(LogicalModels.CHAT, null, LogicalModels.CHAT, null);
             } else {
                 Pseudonymizer mask = pseudonyms.create(activity);
                 JsonNode masked = mapper.readTree(mask.mask(activity.toString()));
                 PromptParts prompt = prompts.daily(masked.toString(), date.toString());
-                prepareTrace(trace, "daily_report.system", properties.getPrompt().getDailyVersion(), prompt, null);
+                prepareTrace(trace, "daily_report", prompts.versionId("DAILY_REPORT"), prompt, null);
                 long callStart = System.nanoTime();
-                ModelRequest modelRequest = modelRequest("DAILY_REPORT", properties.getPrompt().getDailyVersion(),
+                ModelRequest modelRequest = modelRequest("DAILY_REPORT", prompts.versionId("DAILY_REPORT"),
                         "daily_report/output@v1", prompt, token, traceId, scenario, null, 0.2, 1000);
-                GatewayCompletion completion = sessions.call(modelRequest, properties.getTimeout().getDaily(),
+                GatewayCompletion completion = sessions.call(modelRequest, deadline.instant(),
                         properties.getTimeout().getIdle(), new StreamListener() {
                             @Override
                             public void onDelta(String text) {
@@ -265,14 +280,14 @@ public class AssistantOrchestrator {
                     simplified = true;
                 } else {
                     payload = parseObject(completion.content());
-                    if (!schemas.validate("prompts/daily_report/schemas/output@v1.json", payload).isEmpty()) {
+                    if (!schemas.validate(prompts.schemaClasspath("DAILY_REPORT"), payload).isEmpty()) {
                         throw new AiException(AiErrorCode.SCHEMA_INVALID, "生成结果未通过校验，请手动填写");
                     }
                     List<Violation> violations = dailyRules.check(payload, activity);
                     if (!violations.isEmpty()) {
-                        payload = repair("DAILY_REPORT", completion, violations, token, traceId, scenario, trace, sse);
+                        payload = repair("DAILY_REPORT", completion, violations, token, traceId, scenario, trace, sse, deadline);
                         if (!dailyRules.check(payload, activity).isEmpty()
-                                || !schemas.validate("prompts/daily_report/schemas/output@v1.json", payload).isEmpty()) {
+                                || !schemas.validate(prompts.schemaClasspath("DAILY_REPORT"), payload).isEmpty()) {
                             throw new AiException(AiErrorCode.UNGROUNDED_NUMBER, "生成结果包含无法核对的数字，请手动填写");
                         }
                     }
@@ -281,21 +296,21 @@ public class AssistantOrchestrator {
             }
             emitDaily(sse, payload);
             long draftId = saveDraft(user, "DAILY_REPORT", "DAILY_REPORT", null, payload, warnings,
-                    "daily_report/output@v1", properties.getPrompt().getDailyVersion(), trace, traceId, date);
+                    "daily_report/output@v1", prompts.versionId("DAILY_REPORT"), trace, traceId, date);
             finishOk(trace, draftId, "PENDING");
             traces.save(user, traceId, "DAILY_REPORT", trace, started, clock.instant());
             sse.done(done(draftId, traceId, List.of(), warnings, simplified, trace.degradeReason()));
             status = "OK";
         } catch (AiException ex) {
-            fail(user, traceId, "DAILY_REPORT", trace, started, sse, ex);
+            fail(user, traceId, requestId, "DAILY_REPORT", trace, started, sse, ex);
             status = ex.code().name();
         } catch (java.time.format.DateTimeParseException ex) {
-            fail(user, traceId, "DAILY_REPORT", trace, started, sse,
+            fail(user, traceId, requestId, "DAILY_REPORT", trace, started, sse,
                     new AiException(AiErrorCode.BAD_REQUEST, "日期格式应为 yyyy-MM-dd"));
             status = "BAD_REQUEST";
         } catch (Exception ex) {
             log.warn("daily failed: {}", ex.getClass().getSimpleName());
-            fail(user, traceId, "DAILY_REPORT", trace, started, sse,
+            fail(user, traceId, requestId, "DAILY_REPORT", trace, started, sse,
                     new AiException(AiErrorCode.UPSTREAM_UNAVAILABLE, "生成失败，请稍后重试或手动填写"));
             status = "ERROR";
         } finally {
@@ -305,15 +320,35 @@ public class AssistantOrchestrator {
     }
 
     private ObjectNode repair(String feature, GatewayCompletion completion, List<Violation> violations,
-                              DelegationToken token, String traceId, String scenario, TraceSession trace, SseWriter sse) {
+                              DelegationToken token, String traceId, String scenario, TraceSession trace, SseWriter sse,
+                              Deadline deadline) {
         if (completion.repairRetries() >= 1) {
             throw new AiException(AiErrorCode.SCHEMA_INVALID, "生成结果未通过校验，请手动处理");
         }
+        Duration left = deadline.remaining();
         sse.repairing();
         trace.repair(1, "BUSINESS_RULE");
-        GatewayCompletion repaired = gateway.repair(new RepairRequest(
+        RepairRequest request = new RepairRequest(
                 completion.gatewayRequestId(), traceId, feature, violations, token,
-                trace.promptVersion(), scenario));
+                trace.promptVersion(), scenario, left);
+        ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
+        GatewayCompletion repaired;
+        try {
+            Future<GatewayCompletion> future = executor.submit(() -> gateway.repair(request));
+            repaired = future.get(Math.max(1, left.toMillis()), TimeUnit.MILLISECONDS);
+        } catch (TimeoutException ex) {
+            throw new AiException(AiErrorCode.TIMEOUT_TOTAL, "生成超时，请稍后重试或手动处理");
+        } catch (ExecutionException ex) {
+            if (ex.getCause() instanceof AiException ai) {
+                throw ai;
+            }
+            throw new AiException(AiErrorCode.SCHEMA_INVALID, "生成结果未通过校验，请手动处理");
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            throw new AiException(AiErrorCode.TIMEOUT_TOTAL, "生成超时，请稍后重试或手动处理");
+        } finally {
+            executor.shutdownNow();
+        }
         remember(trace, repaired);
         trace.repair(1, repaired.repairKind() == null ? "BUSINESS_RULE" : repaired.repairKind());
         ObjectNode node = parseObject(repaired.content());
@@ -392,13 +427,22 @@ public class AssistantOrchestrator {
         meters.counter("ai.draft.outcome", "feature", trace.promptId() == null ? "unknown" : trace.promptId(), "outcome", outcome).increment();
     }
 
-    private void fail(UserPrincipal user, String traceId, String feature, TraceSession trace, Instant started, SseWriter sse, AiException ex) {
+    private void fail(UserPrincipal user, String traceId, String requestId, String feature, TraceSession trace, Instant started, SseWriter sse, AiException ex) {
         String timeout = ex.code().name().startsWith("TIMEOUT_") ? ex.code().name().substring("TIMEOUT_".length()).toLowerCase() : null;
         trace.finish("ERROR", ex.code().name(), timeout, null, "NA", null);
         try {
             traces.save(user, traceId, feature, trace, started, clock.instant());
         } catch (Exception saveEx) {
             log.warn("trace save failed: {}", saveEx.getClass().getSimpleName());
+        }
+        if (ex.code() == AiErrorCode.FORBIDDEN_SCOPE || ex.code() == AiErrorCode.PERSONAL_ACCESS_REQUIRED) {
+            try {
+                audit.append(new AuditEvent(user.tenantId(), Ids.snowflake(), "ai.access.denied", "DENIED",
+                        user.userId(), null, traceId, requestId == null ? traceId : requestId, user.userId(),
+                        user.dataScope(), "{\"code\":\"" + ex.code().name() + "\"}"));
+            } catch (RuntimeException auditEx) {
+                log.error("audit append failed request_id={}", requestId == null ? traceId : requestId);
+            }
         }
         sse.error(ex.code().name(), ex.getMessage(), traceId);
     }

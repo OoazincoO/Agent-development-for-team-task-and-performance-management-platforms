@@ -1,0 +1,53 @@
+package com.teamtask.llmgw.usage;
+
+import java.math.BigDecimal;
+import java.time.Instant;
+
+public record LlmUsageRecord(
+        String gatewayRequestId,
+        long tenantId,
+        Long deptId,
+        Long userId,
+        String traceId,
+        String feature,
+        String promptId,
+        String promptVersion,
+        String modelRequested,
+        String modelFinal,
+        String logicalModel,
+        String actualModel,
+        String thinkingMode,
+        int modelConfigVersion,
+        Long credentialId,
+        Boolean credentialIsPlatformDefault,
+        String callMode,
+        Integer upstreamStatus,
+        String priceBand,
+        String triggerType,
+        String userAction,
+        String quotaPool,
+        int attemptCount,
+        int inputTokens,
+        int promptCacheHitTokens,
+        int promptCacheMissTokens,
+        int outputTokens,
+        Integer reasoningTokens,
+        boolean reasoningContentReturned,
+        int repairRetries,
+        String repairKind,
+        Boolean schemaValid,
+        boolean streamRepairing,
+        boolean costGuardTriggered,
+        boolean tokenEstimated,
+        boolean cacheable,
+        boolean cacheHit,
+        boolean degraded,
+        String degradeReason,
+        BigDecimal cost,
+        int durationMs,
+        String status,
+        String errorCode,
+        String inputHash,
+        Instant startedAt
+) {
+}

@@ -88,7 +88,7 @@ public class HttpBusinessClient implements BusinessReadClient, BusinessWriteClie
     @Override
     public CommitResult closeTasks(DelegationToken token, List<Long> ids, String idempotencyKey, String traceId) {
         ObjectNode body = mapper.createObjectNode();
-        body.put("reason", "AI_UNDO");
+        body.put("close_reason", "CANCELLED");
         body.put("aiTraceId", traceId);
         var array = body.putArray("ids");
         ids.forEach(array::add);

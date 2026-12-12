@@ -10,8 +10,26 @@ public record UserPrincipal(
         int scopeVer,
         String name,
         String dataScope,
-        Set<Long> visibleDeptIds
+        Set<Long> visibleDeptIds,
+        Set<String> roles
 ) {
+    public UserPrincipal(
+            long userId,
+            long tenantId,
+            long deptId,
+            String role,
+            int scopeVer,
+            String name,
+            String dataScope,
+            Set<Long> visibleDeptIds) {
+        this(userId, tenantId, deptId, role, scopeVer, name, dataScope, visibleDeptIds,
+                role == null || role.isBlank() ? Set.of() : Set.of(role));
+    }
+
+    public boolean hasRole(String candidate) {
+        return role != null && role.equals(candidate) || roles != null && roles.contains(candidate);
+    }
+
     public boolean deptVisible(Long deptId) {
         if ("ALL".equals(dataScope)) {
             return true;

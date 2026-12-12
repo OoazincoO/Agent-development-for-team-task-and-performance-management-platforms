@@ -42,7 +42,7 @@ public class MockLlmGatewayClient implements LlmGatewayClient {
                 String fixed = "DECOMPOSE".equals(request.feature()) ? SampleOutputs.decomposeOk() : SampleOutputs.dailyOk();
                 yield ok(request, fixed, 1, "SCHEMA", true);
             }
-            case "repair-business", "repair-exhausted" -> speak(listener, request,
+            case "repair-business", "repair-exhausted", "slow-tool-and-repair" -> speak(listener, request,
                     "DECOMPOSE".equals(request.feature()) ? SampleOutputs.decomposeCycle() : SampleOutputs.dailyUngrounded(),
                     0, null, false);
             case "degrade-quota" -> degraded(request, "QUOTA_100", "RULE_TEMPLATE");
@@ -58,6 +58,14 @@ public class MockLlmGatewayClient implements LlmGatewayClient {
     public GatewayCompletion repair(RepairRequest request) {
         if ("repair-exhausted".equals(request.scenario())) {
             throw new AiException(AiErrorCode.SCHEMA_INVALID, "修复次数已用完，请手动处理");
+        }
+        if ("slow-tool-and-repair".equals(request.scenario())) {
+            try {
+                Thread.sleep(5_000);
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+                throw new AiException(AiErrorCode.TIMEOUT_TOTAL, "生成超时，请稍后重试或手动处理");
+            }
         }
         String content = "DAILY_REPORT".equals(request.feature()) ? SampleOutputs.dailyOk() : SampleOutputs.decomposeOk();
         return new GatewayCompletion(

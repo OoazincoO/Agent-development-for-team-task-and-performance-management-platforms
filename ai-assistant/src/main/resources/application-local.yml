@@ -1,6 +1,21 @@
-# 本地与 docker compose 演示。模型调用与业务写入都走进程内 Mock。
+# 本地与 docker compose 演示。这些口令只在 local profile 生效。
+spring:
+  datasource:
+    password: ${SPRING_DATASOURCE_PASSWORD:local-demo-only}
+  flyway:
+    password: ${SPRING_FLYWAY_PASSWORD:local-demo-only}
+    placeholders:
+      aiRwPassword: ${AI_DB_PASSWORD:local-demo-only}
+      aiJobPassword: ${AI_JOB_DB_PASSWORD:local-demo-only-job}
+
 ai:
+  security:
+    hmac-secret: ${AI_AUTH_HMAC_SECRET:local-demo-only-auth-secret}
+  draft-key: ${AI_DRAFT_KEY:MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=}
   gateway:
     mode: mock
   business:
     mode: mock
+  job:
+    enabled: true
+    password: ${AI_JOB_DB_PASSWORD:local-demo-only-job}

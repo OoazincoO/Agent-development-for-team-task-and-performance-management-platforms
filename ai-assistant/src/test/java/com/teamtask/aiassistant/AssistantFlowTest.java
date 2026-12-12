@@ -10,6 +10,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.teamtask.aiassistant.business.MockBusiness;
 import com.teamtask.aiassistant.gateway.MockLlmGatewayClient;
 import com.teamtask.aiassistant.security.HmacTokens;
+import com.teamtask.aiassistant.audit.RecordingAuditSink;
 import com.teamtask.aiassistant.security.MockTokenExchange;
 import com.teamtask.aiassistant.security.UserPrincipal;
 import com.teamtask.aiassistant.support.PostgresSupport;
@@ -59,6 +60,8 @@ class AssistantFlowTest {
     MockTokenExchange exchange;
     @Autowired
     MockBusiness.MockWrite writes;
+    @Autowired
+    RecordingAuditSink audits;
 
     private final HttpClient http = HttpClient.newHttpClient();
     private String employee;
@@ -79,14 +82,17 @@ class AssistantFlowTest {
         assertEquals("PENDING", draft.get("status").asText());
         assertEquals("澄清导出范围", draft.get("content").get("subtasks").get(0).get("title").asText());
         assertFalse(column(1, "select content::text from ai.draft where id = " + draftId).contains("澄清导出范围"));
-        assertFalse(column(1, "select coalesce(model_final,'') || coalesce(degrade_reason,'') || coalesce(attributes::text,'') from obs.ai_trace where trace_id = '" + traceId + "'").toLowerCase().contains("deepseek"));
-        assertEquals("对话模型", column(1, "select model_final from obs.ai_trace where trace_id = '" + traceId + "'"));
-        assertEquals("0", column(1, "select repair_retries::text from obs.ai_trace where trace_id = '" + traceId + "'"));
+        assertFalse(column(1, "select coalesce(model_final,'') from obs.ai_trace where trace_id = '" + traceId + "'").toLowerCase().contains("deepseek"));
+        assertEquals("CHAT", column(1, "select model_final from obs.ai_trace where trace_id = '" + traceId + "'"));
+        assertEquals("decompose.system@v1", column(1, "select prompt_version from obs.ai_trace where trace_id = '" + traceId + "'"));
+        assertEquals("0", column(1, "select repair_retries::text from obs.llm_usage where trace_id = '" + traceId + "'"));
         String columns = column(1, "select string_agg(column_name, ',') from information_schema.columns where table_schema = 'obs' and table_name = 'ai_trace'");
         java.util.Set<String> names = java.util.Set.of(columns.split(","));
         assertTrue(names.contains("model_config_version"));
-        assertTrue(names.contains("repair_retries"));
-        assertTrue(names.contains("degrade_reason"));
+        assertTrue(names.contains("degrade_level"));
+        assertFalse(names.contains("repair_retries"));
+        assertFalse(names.contains("degrade_reason"));
+        assertFalse(names.contains("guardrail_suspect"));
         assertFalse(names.contains("mode"));
         assertFalse(names.contains("key_fingerprint"));
         assertFalse(names.contains("api_key"));
@@ -136,8 +142,8 @@ class AssistantFlowTest {
                 .noneMatch(ev -> ev.data.contains("坏的依赖")));
         assertTrue(repairing.get(repairing.size() - 1).name.equals("done"));
         String traceId = mapper.readTree(repairing.get(repairing.size() - 1).data).get("traceId").asText();
-        assertEquals("1", column(1, "select repair_retries::text from obs.ai_trace where trace_id = '" + traceId + "'"));
-        assertEquals("SCHEMA", column(1, "select repair_kind from obs.ai_trace where trace_id = '" + traceId + "'"));
+        assertEquals("1", column(1, "select repair_retries::text from obs.llm_usage where trace_id = '" + traceId + "'"));
+        assertEquals("SCHEMA", column(1, "select repair_kind from obs.llm_usage where trace_id = '" + traceId + "'"));
 
         List<Ev> exhausted = split("{\"taskId\":1001}", "repair-exhausted");
         assertTrue(exhausted.stream().anyMatch(ev -> ev.data.contains("repairing")));
@@ -152,7 +158,8 @@ class AssistantFlowTest {
         JsonNode degraded = done(split("{\"taskId\":1001}", "degrade-quota"));
         assertEquals("SIMPLIFIED", degraded.get("mode").asText());
         assertEquals("QUOTA_100", degraded.get("degradeReason").asText());
-        assertEquals("QUOTA_100", column(1, "select degrade_reason from obs.ai_trace where trace_id = '" + degraded.get("traceId").asText() + "'"));
+        assertEquals("QUOTA_100", column(1, "select degrade_reason from obs.llm_usage where trace_id = '" + degraded.get("traceId").asText() + "'"));
+        assertEquals("RULE_TEMPLATE", column(1, "select degrade_level from obs.ai_trace where trace_id = '" + degraded.get("traceId").asText() + "'"));
         assertEquals("true", column(1, "select simplified_flag_sent::text from obs.ai_trace where trace_id = '" + degraded.get("traceId").asText() + "'"));
 
         JsonNode unavailable = done(split("{\"taskId\":1001}", "degrade-unavailable"));
@@ -188,7 +195,7 @@ class AssistantFlowTest {
         assertFalse(get("/api/ai/v1/drafts/" + marked.get("draftId").asLong(), employee).toString().contains(marker));
         assertFalse(column(1, "select content::text from ai.draft where id = " + marked.get("draftId").asLong()).contains(marker));
         assertFalse(column(1, "select coalesce(string_agg(payload::text, ''), '') from ai.outbox_event where trace_id = '" + marked.get("traceId").asText() + "'").contains(marker));
-        assertFalse(column(1, "select coalesce(input_hash,'') || coalesce(attributes::text,'') from obs.ai_trace where trace_id = '" + marked.get("traceId").asText() + "'").contains(marker));
+        assertFalse(column(1, "select coalesce(input_hash,'') from obs.llm_usage where trace_id = '" + marked.get("traceId").asText() + "'").contains(marker));
 
         long pending = done(split("{\"taskId\":1001}", null)).get("draftId").asLong();
         execTenant(1, "update ai.draft set created_at = now() - interval '25 hours' where id = " + pending);
@@ -209,6 +216,64 @@ class AssistantFlowTest {
         HttpResponse<String> discarded = send("/api/ai/v1/drafts/" + discardId + "/discard", "{}", employee, null, null, null);
         assertEquals(204, discarded.statusCode(), discarded.body());
         assertEquals("DISCARDED", get("/api/ai/v1/drafts/" + discardId, employee).get("status").asText());
+        assertTrue(audits.events().stream().anyMatch(event ->
+                "ai.draft.discard".equals(event.action()) && event.confirmedBy() != null
+                        && "SELF".equals(event.dataScope()) && event.requestId() != null));
+    }
+
+    @Test
+    void confirmRejectsOutOfScopeContentWithoutWriting() throws Exception {
+        JsonNode done = done(split("{\"taskId\":1001}", null));
+        long draftId = done.get("draftId").asLong();
+        JsonNode draft = get("/api/ai/v1/drafts/" + draftId, employee);
+        String body = mapper.writeValueAsString(mapper.createObjectNode()
+                .put("draftVersion", draft.get("version").asInt())
+                .set("content", draft.get("content").deepCopy()));
+        com.fasterxml.jackson.databind.node.ObjectNode content = (com.fasterxml.jackson.databind.node.ObjectNode) mapper.readTree(body).get("content");
+        content.putArray("references").add("T-9999");
+        String rejected = mapper.createObjectNode().put("draftVersion", draft.get("version").asInt()).set("content", content).toString();
+        JsonNode error = postJson("/api/ai/v1/drafts/" + draftId + "/confirm", rejected, employee, 422);
+        assertEquals("REFERENCE_OUT_OF_SCOPE", error.get("code").asText());
+        assertEquals("PENDING", get("/api/ai/v1/drafts/" + draftId, employee).get("status").asText());
+        assertTrue(audits.events().stream().anyMatch(event ->
+                "DENIED".equals(event.result()) && "ai.draft.confirm".equals(event.action()) && event.requestId() != null));
+        assertTrue(writes.idempotencyKeys().stream().noneMatch(key -> key.contains("draft:" + draftId)));
+    }
+
+    @Test
+    void confirmFailureIsCommittedAndRetryReusesIdempotencyKey() throws Exception {
+        long draftId = done(split("{\"taskId\":1001}", null)).get("draftId").asLong();
+        writes.failNextWrites(1);
+        JsonNode failed = postJson("/api/ai/v1/drafts/" + draftId + "/confirm", "{\"draftVersion\":0}", employee, 422);
+        assertEquals("COMMIT_FAILED", failed.get("code").asText());
+        assertEquals("COMMIT_FAILED", get("/api/ai/v1/drafts/" + draftId, employee).get("status").asText());
+        int version = get("/api/ai/v1/drafts/" + draftId, employee).get("version").asInt();
+        JsonNode retried = postJson("/api/ai/v1/drafts/" + draftId + "/confirm",
+                "{\"draftVersion\":" + version + "}", employee, 200);
+        assertEquals("CONFIRMED", retried.get("status").asText());
+        java.util.List<String> keys = writes.idempotencyKeys();
+        assertTrue(keys.size() >= 2);
+        assertEquals(keys.get(keys.size() - 2), keys.get(keys.size() - 1));
+    }
+
+    @Test
+    void slowToolPlusRepairHitsTheRequestDeadline() throws Exception {
+        long started = System.nanoTime();
+        List<Ev> events = split("{\"taskId\":1001}", "slow-tool-and-repair");
+        long elapsedMs = (System.nanoTime() - started) / 1_000_000L;
+        assertTrue(events.get(events.size() - 1).data.contains("TIMEOUT_TOTAL"), events.toString());
+        assertTrue(elapsedMs < 3500, "elapsedMs=" + elapsedMs);
+    }
+
+    @Test
+    void aiRwCannotExecuteExpireDrafts() throws Exception {
+        SQLException ex = assertThrows(SQLException.class, () -> {
+            try (Connection connection = dataSource.getConnection();
+                 java.sql.Statement statement = connection.createStatement()) {
+                statement.execute("SELECT ai.expire_due_drafts()");
+            }
+        });
+        assertEquals("42501", ex.getSQLState());
     }
 
     private List<Ev> split(String json, String scenario) throws Exception {

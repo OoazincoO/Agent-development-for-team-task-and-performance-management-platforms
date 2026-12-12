@@ -1,0 +1,18 @@
+# 启用方式：SPRING_PROFILES_ACTIVE=postgres
+# 数据源由 PostgresPersistenceConfig 手工创建（默认排除了 DataSource 自动配置，方便无库启动 Mock）。
+spring:
+  datasource:
+    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/${POSTGRES_DB:teamtask}}
+    username: ${POSTGRES_USER:teamtask}
+    password: ${POSTGRES_PASSWORD:local-demo-only}
+    hikari:
+      maximum-pool-size: 5
+      connection-timeout: 5000
+  flyway:
+    # 自动配置已在应用类上排除，由 PostgresPersistenceConfig 读取这些值再迁移。
+    # 历史表固定在 llmgw，避免和后端 public.flyway_schema_history 抢同一张表。
+    enabled: false
+    schemas: llmgw,obs
+    default-schema: llmgw
+    table: flyway_history_llmgw
+    create-schemas: true

@@ -10,6 +10,8 @@ public class AiProperties {
     private String draftKey;
     private final Gateway gateway = new Gateway();
     private final Business business = new Business();
+    private final Obo obo = new Obo();
+    private final Job job = new Job();
     private final Timeout timeout = new Timeout();
     private final Prompt prompt = new Prompt();
 
@@ -33,6 +35,14 @@ public class AiProperties {
         return business;
     }
 
+    public Obo getObo() {
+        return obo;
+    }
+
+    public Job getJob() {
+        return job;
+    }
+
     public Timeout getTimeout() {
         return timeout;
     }
@@ -48,6 +58,7 @@ public class AiProperties {
     public static class Security {
         private String mode = "hmac";
         private String hmacSecret;
+        private final Jwt jwt = new Jwt();
 
         public String getMode() {
             return mode;
@@ -63,6 +74,64 @@ public class AiProperties {
 
         public void setHmacSecret(String hmacSecret) {
             this.hmacSecret = hmacSecret;
+        }
+
+        public Jwt getJwt() {
+            return jwt;
+        }
+    }
+
+    public static class Jwt {
+        private String issuer = "teamtask";
+        private String publicKeyPath = "";
+
+        public String getIssuer() {
+            return issuer;
+        }
+
+        public void setIssuer(String issuer) {
+            this.issuer = issuer;
+        }
+
+        public String getPublicKeyPath() {
+            return publicKeyPath;
+        }
+
+        public void setPublicKeyPath(String publicKeyPath) {
+            this.publicKeyPath = publicKeyPath;
+        }
+    }
+
+    public static class Obo {
+        private String tokenExchangeUrl = "";
+
+        public String getTokenExchangeUrl() {
+            return tokenExchangeUrl;
+        }
+
+        public void setTokenExchangeUrl(String tokenExchangeUrl) {
+            this.tokenExchangeUrl = tokenExchangeUrl;
+        }
+    }
+
+    public static class Job {
+        private boolean enabled;
+        private String password = "";
+
+        public boolean isEnabled() {
+            return enabled;
+        }
+
+        public void setEnabled(boolean enabled) {
+            this.enabled = enabled;
+        }
+
+        public String getPassword() {
+            return password;
+        }
+
+        public void setPassword(String password) {
+            this.password = password;
         }
     }
 

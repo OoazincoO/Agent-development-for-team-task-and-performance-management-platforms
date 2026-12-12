@@ -10,21 +10,22 @@ spring:
   datasource:
     url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/${POSTGRES_DB:teamtask}}
     username: ${SPRING_DATASOURCE_USERNAME:ai_rw}
-    password: ${SPRING_DATASOURCE_PASSWORD:${AI_DB_PASSWORD:local-demo-only}}
+    password: ${SPRING_DATASOURCE_PASSWORD:${AI_DB_PASSWORD:}}
     hikari:
       maximum-pool-size: 10
       pool-name: ai-assistant
   flyway:
     enabled: true
     user: ${SPRING_FLYWAY_USER:${POSTGRES_USER:teamtask}}
-    password: ${SPRING_FLYWAY_PASSWORD:${POSTGRES_PASSWORD:local-demo-only}}
-    schemas: ai,obs
+    password: ${SPRING_FLYWAY_PASSWORD:${POSTGRES_PASSWORD:}}
+    schemas: ai
     default-schema: ai
     table: flyway_schema_history_ai
     create-schemas: true
     clean-disabled: true
     placeholders:
-      aiRwPassword: ${AI_DB_PASSWORD:local-demo-only}
+      aiRwPassword: ${AI_DB_PASSWORD:}
+      aiJobPassword: ${AI_JOB_DB_PASSWORD:}
   jackson:
     default-property-inclusion: non_null
   mvc:
@@ -44,15 +45,26 @@ management:
 
 ai:
   security:
-    mode: ${AI_AUTH_MODE:hmac}
-    hmac-secret: ${AI_AUTH_HMAC_SECRET:local-demo-only-auth-secret}
-  draft-key: ${AI_DRAFT_KEY:MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=}
+    hmac-secret: ${AI_AUTH_HMAC_SECRET:}
+    jwt:
+      issuer: teamtask
+      public-key-path: ${JWT_PUBLIC_KEY_PATH:}
+  draft-key: ${AI_DRAFT_KEY:}
   gateway:
     mode: ${AI_GATEWAY_MODE:mock}
     base-url: ${LLM_GATEWAY_BASE_URL:http://localhost:8090}
   business:
     mode: ${AI_BUSINESS_MODE:mock}
     base-url: ${BUSINESS_API_BASE_URL:http://localhost:8081}
+  obo:
+    token-exchange-url: ${AI_TOKEN_EXCHANGE_URL:}
+  job:
+    enabled: false
+    password: ${AI_JOB_DB_PASSWORD:}
+  trace:
+    sink: ${AI_TRACE_SINK:log}
+  audit:
+    sink: ${AI_AUDIT_SINK:log}
   timeout:
     decompose: 30s
     daily: 15s

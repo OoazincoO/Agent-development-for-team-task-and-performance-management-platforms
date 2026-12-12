@@ -1,5 +1,6 @@
 # Prompt 版本索引。version_id 写入 X-Prompt-Version。
 # 逻辑模型只允许 chat / reasoner，不写具体上游型号。
+# Java PromptCatalog 优先读 fewshot.jsonl。拆解和日报在 jsonl 缺失时才回退 fewshot_text（fewshot.md）。
 assembly_order: [system, tools, fewshot, runtime, data, closing]
 logical_models:
   chat: 对话模型

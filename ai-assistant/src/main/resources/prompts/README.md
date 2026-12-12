@@ -18,7 +18,7 @@ prompts/
 │       ├── user.tmpl             # 只含数据槽位
 │       ├── fewshot.jsonl         # 结构化 few-shot（评测与后续加载器使用）
 │       ├── fewshot.lite.jsonl    # 精简模式，恰好 1 条
-│       ├── fewshot.md            # 仅拆解、日报：当前 Java 加载器仍读取的文本示例
+│       ├── fewshot.md            # 仅拆解、日报：jsonl 缺失时的回退文本
 │       └── fallback.tmpl         # 100% 降级时的规则模板
 ├── nlq/v1/                       # planner.system.md + answer.system.md + tools.json
 └── judge/v1/                     # 只允许 scores + reasonCodes
@@ -52,7 +52,7 @@ prompts/
 
 其后才是本次数据：运行时上下文（日期、角色）、`<data>` 数据块、固定收尾句「请按输出格式输出 json。」。系统段里不写日期、人名、租户或随机边界。
 
-`{{> common_rules}}` 由评测 runner（以及日后的按版本加载器）展开为 `_common/rules@v1.md`。当前 Java `PromptComposer` 仍自己前置规则文件，并继续读取 `fewshot.md`（文件中须保留「【示例】」）。本次不改 Java。
+`{{> common_rules}}` 由 Java `PromptCatalog` 和评测 runner 展开为 `_common/rules@v1.md`。加载器按 `manifest.yaml` 读取；拆解和日报优先用 `fewshot.jsonl`（渲染时补上「【示例】」）。`fewshot.md` 只在 jsonl 缺失时作为这两项功能的回退，因此仍然保留。本次不改 Java。
 
 ## 关闭原因
 

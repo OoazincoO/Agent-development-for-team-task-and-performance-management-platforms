@@ -50,14 +50,15 @@ public class AiController {
         if (request.taskId() == null && length(request.title()) + length(request.description()) < 20) {
             throw new AiException(AiErrorCode.INPUT_TOO_SHORT, "任务标题和描述合计至少 20 个字");
         }
-        return stream(http, (user, scenario, sse, traceId) ->
-                orchestrator.split(request.taskId(), request.title(), request.description(), user, scenario, sse, traceId));
+        return stream(http, (user, scenario, sse, traceId, subject, requestId) ->
+                orchestrator.split(request.taskId(), request.title(), request.description(), user, scenario, sse, traceId, subject, requestId));
     }
 
     @PostMapping(value = "/daily-report/draft", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public ResponseEntity<SseEmitter> daily(@RequestBody(required = false) DailyRequest request, HttpServletRequest http) {
         DailyRequest body = request == null ? new DailyRequest(null) : request;
-        return stream(http, (user, scenario, sse, traceId) -> orchestrator.daily(body.date(), user, scenario, sse, traceId));
+        return stream(http, (user, scenario, sse, traceId, subject, requestId) ->
+                orchestrator.daily(body.date(), user, scenario, sse, traceId, subject, requestId));
     }
 
     @GetMapping("/drafts/{id}")
@@ -70,18 +71,19 @@ public class AiController {
         if (request.draftVersion() == null) {
             throw new AiException(AiErrorCode.DRAFT_CONFLICT, "缺少 draftVersion");
         }
-        return drafts.confirm(AuthFilter.principal(http), id, request.draftVersion(), request.content());
+        return drafts.confirm(AuthFilter.principal(http), id, request.draftVersion(), request.content(),
+                AuthFilter.subjectToken(http), AuthFilter.requestId(http));
     }
 
     @PostMapping("/drafts/{id}/discard")
     public ResponseEntity<Void> discard(@PathVariable long id, HttpServletRequest http) {
-        drafts.discard(AuthFilter.principal(http), id);
+        drafts.discard(AuthFilter.principal(http), id, AuthFilter.requestId(http));
         return ResponseEntity.noContent().build();
     }
 
     @PostMapping("/drafts/{id}/revert")
     public Map<String, Object> revert(@PathVariable long id, HttpServletRequest http) {
-        return drafts.revert(AuthFilter.principal(http), id);
+        return drafts.revert(AuthFilter.principal(http), id, AuthFilter.subjectToken(http), AuthFilter.requestId(http));
     }
 
     @GetMapping("/capabilities")
@@ -97,12 +99,14 @@ public class AiController {
     private ResponseEntity<SseEmitter> stream(HttpServletRequest http, StreamJob job) {
         UserPrincipal user = AuthFilter.principal(http);
         String traceId = AuthFilter.traceId(http);
+        String subject = AuthFilter.subjectToken(http);
+        String requestId = AuthFilter.requestId(http);
         String scenario = properties.mockHooksEnabled() ? http.getHeader("X-Mock-Scenario") : null;
         SseEmitter emitter = new SseEmitter(60_000L);
         executor.submit(() -> {
             TenantContext.set(user.tenantId());
             try {
-                job.run(user, scenario, new SseWriter(emitter, mapper), traceId);
+                job.run(user, scenario, new SseWriter(emitter, mapper), traceId, subject, requestId);
             } catch (Exception ex) {
                 new SseWriter(emitter, mapper).error(AiErrorCode.UPSTREAM_UNAVAILABLE.name(), "生成失败，请稍后重试", traceId);
             } finally {
@@ -118,7 +122,7 @@ public class AiController {
 
     @FunctionalInterface
     private interface StreamJob {
-        void run(UserPrincipal user, String scenario, SseWriter sse, String traceId);
+        void run(UserPrincipal user, String scenario, SseWriter sse, String traceId, String subjectToken, String requestId);
     }
 }
 

@@ -87,7 +87,7 @@ data: {"schema_valid":true,"repair_retries":0,"repair_kind":null,"usage":{"promp
 |---|---|---|---|
 | 子任务 | POST | `/api/v1/tasks/{parentId}/subtasks:batch` | `source=AI_SPLIT`，`aiTraceId`，`draftId`，响应 `{"ids":[...]}` |
 | 日报 | PUT | `/api/v1/reports/{date}/draft` | 只写日报草稿，不代提交。`source=AI_DRAFT` |
-| 撤销 | POST | `/api/v1/tasks:batch-close` | `reason=AI_UNDO`。已被他人修改时拒绝 |
+| 撤销 | POST | `/api/v1/tasks:batch-close` | `close_reason=CANCELLED`。任务状态码用 `PENDING_ACCEPT`，`CLOSED` 只从未完成状态进入。已被他人修改时拒绝 |
 
 个人查看授权仍由业务服务持有 `biz.perf_view_grant`。AI 服务当前用进程内 Mock 判定，后端落地后改为查询接口。
 
@@ -97,6 +97,10 @@ Flyway 建在 `ai` 与 `obs` schema，应用角色 `ai_rw`（`NOBYPASSRLS`）。
 
 `ai.draft.status` 使用工具层设计 §5.1：`PENDING`、`CONFIRMED`、`MODIFIED`、`DISCARDED`、`EXPIRED`、`COMMIT_FAILED`、`REVERTED`。有效期 7 天。创建满 24 小时仍未处理时，草稿仍可操作，指标 outcome 记 `IGNORED`。
 
-正文以 AES-GCM 包在 `content` JSON 里，默认不存模型输入输出原文。`obs.ai_trace` 使用 `model_config_version`、`repair_retries`、`degrade_reason`、`logical_model`，没有 `mode` 列，也不记 Key 或 Key 指纹。
+正文以 AES-GCM 包在 `content` JSON 里，默认不存模型输入输出原文。`obs.ai_trace` / `obs.ai_span` / `obs.llm_usage` 由可观测迁移 V102 定义，本服务不建这些表。trace 只写 V102 已有列：`model_final` 用 `CHAT` / `REASONER` / `RULE_TEMPLATE`，`repair_retries`、`repair_kind`、`degrade_reason`、`logical_model`、`input_hash` 写在 `obs.llm_usage`。没有 `mode` 列，也不记 Key 或 Key 指纹。
+
+AI outbox 事件发布到交换机 `biz.events`，路由键 `ai.draft.*`。
+
+`ai_rw` 是本服务的登录角色（`NOBYPASSRLS`），只读写 `ai` schema。`ai_ro` 是安全迁移中的只读角色，本服务不使用。`ai_job` 是 `NOLOGIN` 且 `NOBYPASSRLS` 的调度角色，只有它可以执行 `ai.expire_due_drafts()`。
 
 相似任务检索（`search_similar_tasks`）本期是进程内样例，不是 pgvector。RAG 表留到下一阶段。

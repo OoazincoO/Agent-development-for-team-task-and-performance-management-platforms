@@ -3,7 +3,6 @@ package com.teamtask.aiassistant.config;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import java.time.Clock;
 import java.time.ZoneId;
-import java.util.Arrays;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import javax.crypto.SecretKey;
@@ -37,22 +36,16 @@ public class AppConfig {
 
     @Bean
     SecretKey draftKey(AiProperties properties, Environment environment) {
-        boolean relaxed = Arrays.stream(environment.getActiveProfiles())
-                .anyMatch(p -> p.equals("local") || p.equals("test"));
+        boolean relaxed = Profiles.localOrTestOnly(environment);
         if (!relaxed && "mock".equalsIgnoreCase(properties.getGateway().getMode())) {
             throw new IllegalStateException("AI_GATEWAY_MODE=mock 只能在 local 或 test 配置下使用");
         }
         if (!relaxed && "mock".equalsIgnoreCase(properties.getBusiness().getMode())) {
             throw new IllegalStateException("AI_BUSINESS_MODE=mock 只能在 local 或 test 配置下使用");
         }
-        if (!relaxed && "hmac".equalsIgnoreCase(properties.getSecurity().getMode())) {
-            throw new IllegalStateException("AI_AUTH_MODE=hmac 只能在 local 或 test 配置下使用");
-        }
-        if (!relaxed && DEMO_HMAC.equals(properties.getSecurity().getHmacSecret())) {
-            throw new IllegalStateException("生产环境不能使用示例签名密钥");
-        }
-        if (!relaxed && DEMO_DRAFT_KEY.equals(properties.getDraftKey())) {
-            throw new IllegalStateException("生产环境不能使用示例草稿密钥");
+        if (!relaxed && (DEMO_HMAC.equals(properties.getSecurity().getHmacSecret())
+                || DEMO_DRAFT_KEY.equals(properties.getDraftKey()))) {
+            throw new IllegalStateException("非 local/test 不能使用示例密钥");
         }
         byte[] raw;
         try {

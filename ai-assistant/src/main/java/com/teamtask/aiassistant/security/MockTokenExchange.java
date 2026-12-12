@@ -8,10 +8,14 @@ import java.time.Duration;
 import java.util.Base64;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.context.annotation.Conditional;
 import org.springframework.stereotype.Component;
 
 @Component
-public class MockTokenExchange implements TokenExchange {
+@Conditional(LocalOrTestOnly.class)
+@ConditionalOnProperty(name = "ai.business.mode", havingValue = "mock", matchIfMissing = true)
+public class MockTokenExchange implements OboTokenProvider {
 
     private final ObjectMapper mapper;
     private final Clock clock;
@@ -23,7 +27,7 @@ public class MockTokenExchange implements TokenExchange {
     }
 
     @Override
-    public DelegationToken exchange(UserPrincipal user, Set<String> scopes, String traceId, Duration ttl) {
+    public DelegationToken exchange(UserPrincipal user, String subjectToken, Set<String> scopes, String traceId, Duration ttl) {
         lastScopes.set(Set.copyOf(scopes));
         ObjectNode body = mapper.createObjectNode();
         body.put("sub", user.userId());
