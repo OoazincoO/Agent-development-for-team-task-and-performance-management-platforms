@@ -1,0 +1,16 @@
+prompt_id: risk_alert.system
+version: 1
+version_id: risk_alert.system@v1
+short_id: risk_alert.v1
+feature: RISK_ALERT
+gateway_feature: RISK_ALERT
+tier: chat
+schema_id: risk_alert/output@v1
+temperature: 0
+max_tokens: 2000
+lite_applies: false
+variables:
+  - {name: candidates, type: array, required: true, untrusted: true, max_items: 20}
+token_budget: {input_max: 6000}
+owner: ai-engineer
+changelog: "v1：风险说明只写等级、原因和枚举动作。逻辑模型 chat。"

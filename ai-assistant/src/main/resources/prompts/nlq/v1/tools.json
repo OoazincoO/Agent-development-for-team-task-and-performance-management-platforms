@@ -1,0 +1,146 @@
+[
+  {
+    "type": "function",
+    "function": {
+      "name": "get_metric",
+      "description": "查询一项效能指标。只读。period 必须是 {from,to} 日期，把「2026-11」或「上个月」展开成该月第一天和最后一天，不要传月份字符串。scope 只能是 {dept_id} 或 {member_id}，可省略表示发起人默认范围。禁止 tenant、tenant_id 以及其他未声明字段。",
+      "parameters": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["metric", "period"],
+        "properties": {
+          "metric": {
+            "type": "string",
+            "enum": [
+              "completion_rate",
+              "delay_rate",
+              "reschedule_rate",
+              "rework_rate",
+              "acceptance_wait_hours",
+              "saturation",
+              "report_submit_rate",
+              "throughput",
+              "wip"
+            ]
+          },
+          "period": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["from", "to"],
+            "properties": {
+              "from": {"type": "string", "format": "date"},
+              "to": {"type": "string", "format": "date"}
+            }
+          },
+          "scope": {
+            "oneOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["dept_id"],
+                "properties": {"dept_id": {"type": "integer"}}
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["member_id"],
+                "properties": {"member_id": {"type": "integer"}}
+              }
+            ]
+          },
+          "group_by": {
+            "type": "string",
+            "enum": ["none", "dept", "member", "priority", "tag", "week", "month"]
+          },
+          "compare_previous": {"type": "boolean", "default": false}
+        }
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "get_metric_breakdown",
+      "description": "按维度查看指标构成。metric 与 get_metric 使用同一枚举。period 与 scope 的形状与 get_metric 相同。dimension 可以是 member：按成员拆分属于个人绩效，不得据此做个人排名。权限由服务端校验，比率样本少于 5 由服务端抑制。禁止 tenant。",
+      "parameters": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["metric", "dimension", "period"],
+        "properties": {
+          "metric": {
+            "type": "string",
+            "enum": [
+              "completion_rate",
+              "delay_rate",
+              "reschedule_rate",
+              "rework_rate",
+              "acceptance_wait_hours",
+              "saturation",
+              "report_submit_rate",
+              "throughput",
+              "wip"
+            ]
+          },
+          "dimension": {"enum": ["dept", "member", "priority", "tag", "week", "month"]},
+          "period": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["from", "to"],
+            "properties": {
+              "from": {"type": "string", "format": "date"},
+              "to": {"type": "string", "format": "date"}
+            }
+          },
+          "scope": {
+            "oneOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["dept_id"],
+                "properties": {"dept_id": {"type": "integer"}}
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["member_id"],
+                "properties": {"member_id": {"type": "integer"}}
+              }
+            ]
+          }
+        }
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "get_report_link",
+      "description": "生成报表页的 linkKey。不要自己拼 URL。",
+      "parameters": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["link_key"],
+        "properties": {
+          "link_key": {"type": "string"}
+        }
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "search_tasks",
+      "description": "按条件列出当前用户可见的任务。只读。",
+      "parameters": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "status": {"type": "string"},
+          "overdue": {"type": "boolean"},
+          "blocked": {"type": "boolean"},
+          "limit": {"type": "integer", "minimum": 1, "maximum": 20}
+        }
+      }
+    }
+  }
+]
