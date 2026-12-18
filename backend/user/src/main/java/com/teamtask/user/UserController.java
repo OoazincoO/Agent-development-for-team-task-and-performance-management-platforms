@@ -1,0 +1,57 @@
+package com.teamtask.user;
+
+import com.teamtask.common.error.ApiException;
+import com.teamtask.common.error.ErrorCode;
+import com.teamtask.common.security.TeamPrincipal;
+import com.teamtask.common.web.PageResponse;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.security.SecurityRequirement;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import org.springframework.security.core.Authentication;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+@RestController
+@RequestMapping("/api/v1/users")
+@Tag(name = "用户")
+@SecurityRequirement(name = "bearerAuth")
+public class UserController {
+
+    private final UserDirectoryService users;
+
+    public UserController(UserDirectoryService users) {
+        this.users = users;
+    }
+
+    @GetMapping
+    @Operation(summary = "按数据范围列出用户")
+    public PageResponse<UserResponse> list(
+            Authentication authentication,
+            @RequestParam(defaultValue = "1") int page,
+            @RequestParam(defaultValue = "20") int size) {
+        return users.list(principal(authentication), page, size);
+    }
+
+    @GetMapping("/{id}")
+    @Operation(summary = "读取用户。不存在或不可见时返回 404")
+    public UserResponse get(Authentication authentication, @PathVariable long id) {
+        return users.get(principal(authentication), id);
+    }
+
+    @PostMapping("/{id}/disable")
+    @Operation(summary = "停用用户。看不见返回 404，看得见但操作不允许返回 403。必须带 Idempotency-Key")
+    public UserResponse disable(Authentication authentication, @PathVariable long id) {
+        return users.disable(principal(authentication), id);
+    }
+
+    private static TeamPrincipal principal(Authentication authentication) {
+        if (authentication == null || !(authentication.getPrincipal() instanceof TeamPrincipal principal)) {
+            throw ApiException.unauthorized(ErrorCode.UNAUTHORIZED, "未登录");
+        }
+        return principal;
+    }
+}

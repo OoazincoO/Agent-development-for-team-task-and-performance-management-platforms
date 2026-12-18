@@ -66,6 +66,21 @@ jobs:
       - name: Python syntax check
         run: python3 -m compileall -q eval/scorers eval/tools
 
+  backend:
+    name: backend
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+      - name: Build and test
+        working-directory: backend
+        run: ./mvnw -B verify
+
   llm-gateway:
     name: llm-gateway
     runs-on: ubuntu-latest
@@ -79,31 +94,6 @@ jobs:
       - name: Test llm-gateway
         working-directory: llm-gateway
         run: mvn -B -ntp verify
-
-  # backend / frontend 仍是占位，不要让当前骨架因为缺少 pom.xml 或 package.json 失败。
-  #
-  # backend:
-  #   name: backend
-  #   runs-on: ubuntu-latest
-  #   steps:
-  #     - uses: actions/checkout@v4
-  #     - uses: actions/setup-java@v4
-  #       with:
-  #         distribution: temurin
-  #         java-version: "21"
-  #     - run: ./mvnw -q verify
-  #       working-directory: backend
-  #
-  # frontend:
-  #   name: frontend
-  #   runs-on: ubuntu-latest
-  #   steps:
-  #     - uses: actions/checkout@v4
-  #     - uses: actions/setup-node@v4
-  #       with:
-  #         node-version: "22"
-  #     - run: npm ci && npm run build
-  #       working-directory: frontend
 
   security-db-tests:
     name: security-db-tests
@@ -136,9 +126,6 @@ jobs:
           sudo apt-get install -y postgresql-client
           python -m pip install -r backend/src/test/security_db/requirements.txt
 
-      - name: Fetch foundation migrations from PR 7
-        run: git fetch origin feat/backend-foundation
-
       - name: Run RLS and audit chain tests
         env:
           PGHOST: localhost
@@ -147,3 +134,16 @@ jobs:
           PGPASSWORD: local-demo-only
           PGADMIN_DATABASE: postgres
         run: python -m pytest -q -p no:cacheprovider backend/src/test/security_db
+
+  # frontend 仍是占位，落地后再添加独立 job，不要让骨架因为缺少 package.json 失败。
+  #
+  # frontend:
+  #   name: frontend
+  #   runs-on: ubuntu-latest
+  #   steps:
+  #     - uses: actions/checkout@v4
+  #     - uses: actions/setup-node@v4
+  #       with:
+  #         node-version: "22"
+  #     - run: npm ci && npm run build
+  #       working-directory: frontend

@@ -1,0 +1,21 @@
+app:
+  crypto:
+    key-base64: "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
+    generate-if-missing: false
+  jwt:
+    in-memory: true
+    generate-if-missing: false
+  refresh:
+    cookie-secure: false
+  bootstrap:
+    enabled: false
+  openapi:
+    public: true
+  security:
+    ip-max-attempts: 10000
+    captcha-ip-max-per-minute: 10000
+
+logging:
+  level:
+    root: WARN
+    com.teamtask: INFO
