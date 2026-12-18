@@ -118,6 +118,13 @@ public class CallerResolver {
         return new String[]{header.substring(0, at), header.substring(at + 1)};
     }
 
+    public static String traceId(HttpServletRequest request) {
+        if (request == null) {
+            return null;
+        }
+        return splitTrace(request.getHeader("traceparent"))[0];
+    }
+
     private static String[] splitTrace(String header) {
         if (header == null || header.isBlank()) {
             return new String[]{null, null};

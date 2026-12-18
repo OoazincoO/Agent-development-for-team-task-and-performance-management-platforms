@@ -7,8 +7,12 @@ import ch.qos.logback.core.read.ListAppender;
 import com.teamtask.llmgw.config.RuntimeSettings;
 import org.junit.jupiter.api.Test;
 import org.slf4j.LoggerFactory;
+import org.slf4j.MDC;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
 
 import java.time.Instant;
 import java.util.Optional;
@@ -79,6 +83,72 @@ class CredentialAuditLogTest {
                     .contains("at=");
             assertThat(line).doesNotContain("sk-").doesNotContain("ciphertext").doesNotContain("fingerprint");
         });
+    }
+
+    @Test
+    void requestIdUsesTraceIdWhenNoExplicitRequestIdIsSupplied() {
+        String trace = "4bf92f3577b34da6a3ce929d0e0e4736";
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        request.addHeader("traceparent", "00-" + trace + "-00f067aa0ba902b7-01");
+        RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(request));
+        MDC.clear();
+        Logger auditLog = (Logger) LoggerFactory.getLogger(LoggingCredentialAuditSink.class);
+        auditLog.setLevel(Level.INFO);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        auditLog.addAppender(appender);
+        try {
+            new LoggingCredentialAuditSink().append(new CredentialAuditEvent(
+                    CredentialAuditEvent.REVOKED, "SUCCESS", 42L, 1L, "abcd", 3L, null, null));
+        } finally {
+            auditLog.detachAppender(appender);
+            RequestContextHolder.resetRequestAttributes();
+            MDC.clear();
+        }
+        assertThat(appender.list).singleElement().satisfies(event -> {
+            String line = event.getFormattedMessage();
+            assertThat(line).contains("request_id=" + trace).contains("key_last4=abcd");
+            assertThat(line).doesNotContain("sk-").doesNotContain("ciphertext").doesNotContain("fingerprint");
+        });
+    }
+
+    @Test
+    void requestIdUsesMdcTraceWhenTheRequestHasNoTraceparent() {
+        String trace = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+        MDC.put("traceId", trace);
+        Logger auditLog = (Logger) LoggerFactory.getLogger(LoggingCredentialAuditSink.class);
+        auditLog.setLevel(Level.INFO);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        auditLog.addAppender(appender);
+        try {
+            new LoggingCredentialAuditSink().append(new CredentialAuditEvent(
+                    CredentialAuditEvent.REVOKED, "SUCCESS", 42L, 1L, "abcd", 3L, null, "  "));
+        } finally {
+            auditLog.detachAppender(appender);
+            MDC.clear();
+        }
+        assertThat(appender.list).singleElement().satisfies(event ->
+                assertThat(event.getFormattedMessage()).contains("request_id=" + trace).contains("key_last4=abcd"));
+    }
+
+    @Test
+    void explicitRequestIdWinsOverTheTraceInLoggingContext() {
+        MDC.put("traceId", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+        Logger auditLog = (Logger) LoggerFactory.getLogger(LoggingCredentialAuditSink.class);
+        auditLog.setLevel(Level.INFO);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        auditLog.addAppender(appender);
+        try {
+            new LoggingCredentialAuditSink().append(new CredentialAuditEvent(
+                    CredentialAuditEvent.CREATED, "SUCCESS", 42L, 1L, "wxyz", 8L, null, "req-explicit"));
+        } finally {
+            auditLog.detachAppender(appender);
+            MDC.clear();
+        }
+        assertThat(appender.list).singleElement().satisfies(event ->
+                assertThat(event.getFormattedMessage()).contains("request_id=req-explicit").contains("key_last4=wxyz"));
     }
 
     @Test

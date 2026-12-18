@@ -113,6 +113,28 @@ class LlmUsagePartitionHandoffTest {
     }
 
     @Test
+    void refusesToDropUnpartitionedUsageThatAlreadyHasRows() throws Exception {
+        DataSource database = database("usage_has_rows");
+        execute(database, """
+                CREATE SCHEMA obs;
+                CREATE TABLE obs.llm_usage_hold (id int);
+                CREATE TABLE obs.llm_usage (id int);
+                INSERT INTO obs.llm_usage (id) VALUES (7);
+                """);
+        assertThatThrownBy(() -> LlmUsagePartitionHandoff.migrate(database, GatewayFlyway.create(database)))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("不是空表")
+                .hasMessageContaining("拒绝删除");
+        assertThat(query(database, "SELECT id::text FROM obs.llm_usage")).containsExactly("7");
+        assertThat(query(database, """
+                SELECT CASE WHEN to_regclass('obs.llm_usage_hold') IS NOT NULL THEN 'present' ELSE 'missing' END
+                """)).containsExactly("present");
+        assertThat(query(database, """
+                SELECT CASE WHEN to_regclass('llmgw.flyway_history_llmgw') IS NULL THEN 'missing' ELSE 'present' END
+                """)).containsExactly("missing");
+    }
+
+    @Test
     void startupRestoresAHoldLeftBeforeFlyway() throws Exception {
         DataSource database = database("hold_before");
         migrateBackend(database, true);

@@ -83,7 +83,7 @@ curl -s -X PUT localhost:8081/admin/v1/model-settings/tiers/chat \
 
 - Flyway 历史表是 `llmgw.flyway_history_llmgw`（`spring.flyway.default-schema=llmgw`、`spring.flyway.table=flyway_history_llmgw`），不使用默认的 `flyway_schema_history`，因此可以和后端底座的 `public.flyway_schema_history` 写在同一个库里。
 - `llmgw.model_credential`：`tenant_id` 为空表示平台默认。API Key 用每行独立的 DEK 做 AES-256-GCM，DEK 再用环境变量里的主密钥包一层。`dek_ciphertext` 的前 12 字节是 DEK 的 GCM IV（设计表没有单独的 `dek_iv` 列）。
-- 凭证新增、更换、吊销、校验失败都经 `CredentialAuditSink` 记一条结构化日志，含事件类型、结果、已认证操作者、凭证 ID、请求 ID、Key 末 4 位和时间。不记明文、密文或指纹。末四位为空也记，不抛异常。`audit.audit_log` 仍由未合入的 #7 创建，所以现在不调用 `audit.append_audit_log`，也不加授权迁移。#7 合入后把这个实现换成对该函数的调用。在 #7 的真实认证接入之前，审计里的操作者来自未签名的 `dev:` 令牌，不可信。
+- 凭证新增、更换、吊销、校验失败都经 `CredentialAuditSink` 记一条结构化日志，含事件类型、结果、已认证操作者、凭证 ID、请求 ID、Key 末 4 位和时间。不记明文、密文或指纹。末四位为空也记，不抛异常。凭证接口还没有传入请求 ID 时，`request_id` 使用当前 trace id（事件上的 trace、MDC 的 `traceId`/`trace_id`，或请求头 `traceparent`）。#7 已经在 main 上创建 `audit.audit_log`，`audit.append_audit_log` 也在。函数要求 `p_tenant_id` 等于 `current_setting('app.tenant_id')`，`p_id` 由调用方提供（表上没有序列），`result` 只能是 `SUCCESS`/`DENIED`/`FAILURE`，表上还有 FORCE RLS。`EXECUTE` 只授给 `app_rw`、`obs_ops`、`ai_rw`，`USAGE ON SCHEMA audit` 也没有给网关。网关没有自己的数据库角色，所以这里不加授权迁移，仍然只写日志。在真实认证接入之前，审计里的操作者来自未签名的 `dev:` 令牌，不可信。
 - `llmgw.model_setting`：配置版本。
 - `obs.llm_usage`：本版迁移是非分区表，字段按可观测文档 Q6 命名。不存 Key 明文、指纹或末四位。不设 `mode` 列；降级看 `degrade_reason`。写入 `logical_model` 时用大写（`CHAT`、`REASONER`、`RULE_TEMPLATE`），对外接口仍是小写 `chat` / `reasoner`。`call_mode=MOCK` 原样写入。若后端已经先建了分区表，启动时会先把分区表改名让开，等 V1 跑完再换回来，见 `LlmUsagePartitionHandoff`。
 

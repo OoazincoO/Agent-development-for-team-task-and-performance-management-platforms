@@ -362,7 +362,7 @@ class GatewayApiTest extends GatewayWebTest {
             assertThat(line).doesNotContain(KEY);
             assertThat(line).doesNotContain("sk-test-not-a-real-key-wxyz");
             assertThat(line).doesNotContain("sk-invalid-other-zzzz");
-            assertThat(line).doesNotContain("999");
+            assertThat(line).doesNotContain("actor_user_id=999");
             assertThat(line).doesNotContain("ciphertext");
             assertThat(line).doesNotContain("fingerprint");
         });
