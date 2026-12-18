@@ -13,6 +13,7 @@ import javax.sql.DataSource;
 import java.math.BigDecimal;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.sql.Connection;
 import java.sql.Statement;
 import java.time.Instant;
@@ -24,8 +25,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class LlmUsagePartitionHandoffTest {
 
-    private static final String REF = "origin/feat/metrics-migrations-move";
-    private static final String MIGRATION_PREFIX = "backend/app/src/main/resources/db/migration/";
+    private static final String MIGRATION_DIR = "backend/app/src/main/resources/db/migration";
     private static final String SENTINEL = "HOLDTEST000000000000000001";
 
     private static EmbeddedPostgres postgres;
@@ -286,56 +286,32 @@ class LlmUsagePartitionHandoffTest {
     }
 
     private static synchronized Path metricsDir(boolean includeV205) throws Exception {
-        Path repo = repoRoot();
-        ensureMetricsRef(repo);
-        Path dir = repo.resolve("llm-gateway/target/metrics-branch-" + (includeV205 ? "through-v205" : "through-v204"));
+        Path source = repoRoot().resolve(MIGRATION_DIR);
+        Path dir = repoRoot().resolve("llm-gateway/target/metrics-from-checkout-"
+                + (includeV205 ? "through-v205" : "through-v204"));
         Files.createDirectories(dir);
         List<String> names = new ArrayList<>(List.of("V202__task_state_events.sql", "V204__llm_observability.sql"));
         if (includeV205) {
             names.add("V205__price_band_and_calendar.sql");
         }
         for (String name : names) {
-            Path out = dir.resolve(name);
-            if (Files.exists(out) && Files.size(out) > 0) {
-                continue;
+            Path from = source.resolve(name);
+            if (!Files.isRegularFile(from)) {
+                throw new IllegalStateException("当前检出缺少 " + from);
             }
-            Files.writeString(out, git(repo, "show", REF + ":" + MIGRATION_PREFIX + name));
+            Files.copy(from, dir.resolve(name), StandardCopyOption.REPLACE_EXISTING);
         }
         return dir;
-    }
-
-    private static void ensureMetricsRef(Path repo) throws Exception {
-        if (git(repo, "rev-parse", "--verify", "--quiet", REF).isBlank()) {
-            git(repo, "fetch", "--depth=1", "origin", "feat/metrics-migrations-move");
-        }
     }
 
     private static Path repoRoot() {
         Path dir = Path.of("").toAbsolutePath();
         for (Path current = dir; current != null; current = current.getParent()) {
-            if (Files.isDirectory(current.resolve(".git"))) {
+            if (Files.isDirectory(current.resolve(".git")) || Files.isRegularFile(current.resolve(MIGRATION_DIR).resolve("V204__llm_observability.sql"))) {
                 return current;
             }
         }
-        throw new IllegalStateException("找不到 git 仓库根目录，无法读取 #13 的迁移作为测试输入");
-    }
-
-    private static String git(Path repo, String... args) throws Exception {
-        List<String> command = new ArrayList<>();
-        command.add("git");
-        command.add("-C");
-        command.add(repo.toString());
-        command.addAll(List.of(args));
-        Process process = new ProcessBuilder(command).redirectErrorStream(true).start();
-        String output = new String(process.getInputStream().readAllBytes());
-        int code = process.waitFor();
-        if ("rev-parse".equals(args[0]) && code != 0) {
-            return "";
-        }
-        if (code != 0) {
-            throw new IllegalStateException("git " + String.join(" ", args) + " 失败: " + output);
-        }
-        return output;
+        throw new IllegalStateException("找不到仓库根目录，无法读取当前检出的度量迁移");
     }
 
     private static DataSource database(String name) throws Exception {
