@@ -10,7 +10,7 @@ public class GatewayProperties {
 
     private String upstream = "mock";
     private String callMode = "LIVE";
-    private String authMode = "dev";
+    private String authMode = "";
     private String masterKey = "";
     private String masterKeyId = "local";
     private String routingLocation = "classpath:config/model-routing.yaml";
