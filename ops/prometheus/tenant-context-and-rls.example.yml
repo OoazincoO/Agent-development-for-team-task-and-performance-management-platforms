@@ -1,0 +1,21 @@
+# 示例告警，尚未挂进演示用 Prometheus。
+# 租户上下文计数来自后端 Micrometer：db.tenant.context.missing
+# （导出名 db_tenant_context_missing_total），包含 SQLSTATE 42704 和 22P02。
+# RLS 拒绝突增沿用可观测性文档里的 tpm_db_rls_denied_total，阈值高于“出现一次就告警”。
+groups:
+  - name: tenant-context-and-rls-examples
+    rules:
+      - alert: DbTenantContextMissing
+        expr: sum(increase(db_tenant_context_missing_total[5m])) > 0
+        labels:
+          severity: critical
+          team: security
+        annotations:
+          summary: "5 分钟内出现未设置租户上下文的数据库查询（42704 或空值强转 22P02）"
+      - alert: DbRlsDenialSpike
+        expr: sum(increase(tpm_db_rls_denied_total[5m])) > 20
+        labels:
+          severity: critical
+          team: security
+        annotations:
+          summary: "5 分钟内 RLS 拒绝超过 20 次，疑似租户条件被绕过或上下文串号"

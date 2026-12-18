@@ -37,6 +37,10 @@ venv/
 .env.*
 !.env.example
 !.env.development
+.local/
+*.pem
+data-key.bin
+bootstrap-admin.txt
 
 # IDE
 .vscode/

@@ -1,11 +1,10 @@
 # 仅用于本地和演示，不是生产编排。
 # 口令与 .env.example 中的占位值一致。不要在这里填写真实 API Key。
-# PostgreSQL 16：pgvector 将在业务 schema 引入时启用。
-# 当前使用官方 postgres:16 镜像，尚未安装 vector 扩展。
+# PostgreSQL 16：使用带 pgvector 的镜像，业务迁移会 CREATE EXTENSION vector。
 
 services:
   postgres:
-    image: postgres:16
+    image: pgvector/pgvector:pg16
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-teamtask}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-local-demo-only}
