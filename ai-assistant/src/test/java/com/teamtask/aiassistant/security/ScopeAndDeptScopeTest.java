@@ -15,6 +15,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.sql.Connection;
 import java.sql.DriverManager;
+import java.sql.SQLException;
 import java.sql.Statement;
 import java.time.Duration;
 import java.time.Instant;
@@ -85,6 +86,8 @@ class ScopeAndDeptScopeTest {
                         dept_id BIGINT NOT NULL,
                         status SMALLINT NOT NULL,
                         scope_ver INT NOT NULL,
+                        password_hash TEXT NOT NULL,
+                        totp_secret_enc BYTEA,
                         PRIMARY KEY (tenant_id, id)
                     );
                     ALTER TABLE biz.org_dept ENABLE ROW LEVEL SECURITY;
@@ -103,7 +106,9 @@ class ScopeAndDeptScopeTest {
                     CREATE POLICY tenant_isolation ON biz.sys_user
                         USING (tenant_id = current_setting('app.tenant_id')::bigint);
                     GRANT USAGE ON SCHEMA biz TO ai_rw;
-                    GRANT SELECT ON biz.org_dept, biz.org_dept_closure, biz.sys_user TO ai_rw;
+                    GRANT SELECT (tenant_id, id, status, scope_ver, dept_id) ON biz.sys_user TO ai_rw;
+                    GRANT SELECT (tenant_id, ancestor_id, descendant_id, depth) ON biz.org_dept_closure TO ai_rw;
+                    GRANT SELECT (tenant_id, id, deleted) ON biz.org_dept TO ai_rw;
 
                     INSERT INTO biz.org_dept (tenant_id, id) VALUES (1, 1), (1, 2), (1, 3), (1, 4);
                     INSERT INTO biz.org_dept_closure (tenant_id, ancestor_id, descendant_id, depth) VALUES
@@ -111,12 +116,12 @@ class ScopeAndDeptScopeTest {
                         (1, 2, 2, 0), (1, 2, 3, 1),
                         (1, 3, 3, 0),
                         (1, 4, 4, 0);
-                    INSERT INTO biz.sys_user (tenant_id, id, dept_id, status, scope_ver) VALUES
-                        (1, 42, 2, 1, 1),
-                        (1, 7, 2, 1, 3),
-                        (1, 30, 3, 1, 1),
-                        (1, 40, 4, 1, 1),
-                        (1, 10, 1, 1, 1);
+                    INSERT INTO biz.sys_user (tenant_id, id, dept_id, status, scope_ver, password_hash, totp_secret_enc) VALUES
+                        (1, 42, 2, 1, 1, 'hash-42', decode('00', 'hex')),
+                        (1, 7, 2, 1, 3, 'hash-7', NULL),
+                        (1, 30, 3, 1, 1, 'hash-30', NULL),
+                        (1, 40, 4, 1, 1, 'hash-40', NULL),
+                        (1, 10, 1, 1, 1, 'hash-10', NULL);
 
                     CREATE SCHEMA IF NOT EXISTS audit;
                     CREATE TABLE IF NOT EXISTS audit.audit_log (
@@ -213,12 +218,39 @@ class ScopeAndDeptScopeTest {
     }
 
     @Test
+    void aiRwCannotReadPasswordHashButCanReadGrantedColumns() throws Exception {
+        try (Connection rw = DriverManager.getConnection(POSTGRES.getJdbcUrl(), "ai_rw", "local-demo-only")) {
+            rw.setAutoCommit(false);
+            try (Statement statement = rw.createStatement()) {
+                statement.execute("SELECT set_config('app.tenant_id', '1', true)");
+                assertDenied(statement, "SELECT password_hash FROM biz.sys_user");
+                assertDenied(statement, "SELECT totp_secret_enc FROM biz.sys_user");
+                try (var rows = statement.executeQuery(
+                        "SELECT tenant_id, id, status, scope_ver, dept_id FROM biz.sys_user WHERE id = 42")) {
+                    assertTrue(rows.next());
+                    assertEquals(1, rows.getInt("status"));
+                    assertEquals(1, rows.getInt("scope_ver"));
+                    assertEquals(2L, rows.getLong("dept_id"));
+                }
+            }
+            rw.rollback();
+        }
+    }
+
+    @Test
     void employeeStillSeesOnlySelf() {
         UserPrincipal employee = scopeVersions.enforce(principal(42, 2, "EMPLOYEE", "SELF", 1), "employee", true);
         scopeGuard.check(employee, 2L, 42L);
         assertFalse(employee.deptVisible(3L));
         assertThrows(AiException.class, () -> scopeGuard.check(employee, null, 30L));
         assertThrows(AiException.class, () -> scopeGuard.check(employee, 3L, null));
+    }
+
+    private static void assertDenied(Statement statement, String sql) throws Exception {
+        statement.execute("SAVEPOINT secret_probe");
+        SQLException denied = assertThrows(SQLException.class, () -> statement.executeQuery(sql));
+        assertEquals("42501", denied.getSQLState());
+        statement.execute("ROLLBACK TO SAVEPOINT secret_probe");
     }
 
     private HttpResponse<String> get(String path, String auth, String requestId) throws Exception {
