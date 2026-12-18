@@ -1,4 +1,5 @@
 -- 指标日汇总、周汇总，以及任务累计 AI 成本和跨租户费用表。
+-- 原草稿 V101__metrics_aggregates.sql，版本改为 V203。
 -- 日表的列对齐《效能度量与可观测性设计》§2.7。
 -- 周表是本草案按同一套可加计数增加的。中位数、P85、返工率不能由日计数相加得到，仍读明细。
 -- 依据：设计文档 §1.1、§1.2、§2.7。
@@ -205,7 +206,7 @@ COMMENT ON TABLE obs.metric_weekly_dept IS
 COMMENT ON COLUMN obs.metric_weekly_dept.headcount_eow IS '周日在岗人数。';
 COMMENT ON COLUMN obs.metric_weekly_dept.dwell_hours IS '一周内各状态工作小时之和。键为状态码，与日表相同。';
 
--- AI 日汇总。回放调用不写入这张表。
+-- AI 日汇总。只统计 call_mode 为 LIVE 或 RECORD 的调用。REPLAY 与 MOCK 不写入这张表。
 CREATE TABLE obs.metric_ai_daily (
     tenant_id           BIGINT        NOT NULL,
     stat_date           date          NOT NULL,
@@ -258,7 +259,7 @@ CREATE TABLE obs.metric_ai_daily (
 );
 
 COMMENT ON TABLE obs.metric_ai_daily IS
-    'AI 日汇总。dept_id = 0 表示系统或租户级任务。model_final 用逻辑名 CHAT / REASONER / RULE_TEMPLATE，不写具体型号。回放不进本表。';
+    'AI 日汇总。dept_id = 0 表示系统或租户级任务。model_final 用逻辑名 CHAT / REASONER / RULE_TEMPLATE，不写具体型号。真实模型成功和费用只统计 call_mode 为 LIVE 或 RECORD 的行，REPLAY 与 MOCK 不进本表。';
 COMMENT ON COLUMN obs.metric_ai_daily.model_final IS '逻辑名，不是网关配置里的实际型号。';
 COMMENT ON COLUMN obs.metric_ai_daily.edit_ratio_p50 IS '当日修改幅度中位数。周中位数不要把这列再平均。';
 
@@ -314,7 +315,7 @@ CREATE TABLE obs.metric_ai_weekly (
 );
 
 COMMENT ON TABLE obs.metric_ai_weekly IS
-    'AI 周汇总，只放可加计数、token 和费用。没有 latency_p50_ms、latency_p95_ms、ttft_p95_ms、edit_ratio_p50，这些按周从明细重算。';
+    'AI 周汇总，只放可加计数、token 和费用。没有 latency_p50_ms、latency_p95_ms、ttft_p95_ms、edit_ratio_p50，这些按周从明细重算。费用只加 call_mode 为 LIVE 或 RECORD 的行，REPLAY 与 MOCK 不加。';
 
 -- 单个业务任务累计 AI 成本。上限 0.30 元来自设计文档，超限只告警一次。
 CREATE TABLE obs.task_ai_cost (
@@ -333,7 +334,7 @@ CREATE TABLE obs.task_ai_cost (
 );
 
 COMMENT ON TABLE obs.task_ai_cost IS
-    '任务全生命周期 AI 费用。拆解记在父任务上；日报按条目涉及的任务数分摊；效能报告不归因到任务。首次越过 limit_cny 时写 over_limit_at。';
+    '任务全生命周期 AI 费用。拆解记在父任务上；日报按条目涉及的任务数分摊；效能报告不归因到任务。首次越过 limit_cny 时写 over_limit_at。只累计 call_mode 为 LIVE 或 RECORD 的费用，REPLAY 与 MOCK 不计入。';
 COMMENT ON COLUMN obs.task_ai_cost.limit_cny IS '单个业务任务累计 AI 成本上限，设计文档初值 0.30 元。';
 
 -- 跨租户费用。没有部门、用户、功能。不开 RLS，只靠授权。
@@ -358,7 +359,7 @@ CREATE TABLE obs.ops_cost_daily (
 );
 
 COMMENT ON TABLE obs.ops_cost_daily IS
-    '平台运营方唯一可读的费用表。没有 dept_id、user_id、feature。不开 RLS。回放调用不汇总进来。';
+    '平台运营方唯一可读的费用表。没有 dept_id、user_id、feature。不开 RLS。只汇总 call_mode 为 LIVE 或 RECORD 的费用，REPLAY 与 MOCK 不进来。';
 COMMENT ON COLUMN obs.ops_cost_daily.model IS '与 DeepSeek 账单对账用的模型名。这列留在库里，不作为链路上的展示名。';
 
 SELECT obs.apply_tenant_rls('obs.metric_daily_user');
