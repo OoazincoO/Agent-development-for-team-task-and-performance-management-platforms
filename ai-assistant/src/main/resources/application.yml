@@ -26,6 +26,13 @@ spring:
     placeholders:
       aiRwPassword: ${AI_DB_PASSWORD:}
       aiJobPassword: ${AI_JOB_DB_PASSWORD:}
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD:local-demo-only}
+      timeout: 2s
+      connect-timeout: 1s
   jackson:
     default-property-inclusion: non_null
   mvc:

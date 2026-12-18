@@ -24,14 +24,16 @@ public class AuthFilter extends OncePerRequestFilter {
     public static final String REQUEST_ID = "ai.requestId";
 
     private final AccessTokenVerifier tokens;
+    private final RevocationGuard revocation;
     private final ScopeVersionGuard scopeVersions;
     private final ObjectMapper mapper;
     private final Clock clock;
     private final Environment environment;
 
-    public AuthFilter(AccessTokenVerifier tokens, ScopeVersionGuard scopeVersions, ObjectMapper mapper, Clock clock,
-                      Environment environment) {
+    public AuthFilter(AccessTokenVerifier tokens, RevocationGuard revocation, ScopeVersionGuard scopeVersions,
+                      ObjectMapper mapper, Clock clock, Environment environment) {
         this.tokens = tokens;
+        this.revocation = revocation;
         this.scopeVersions = scopeVersions;
         this.mapper = mapper;
         this.clock = clock;
@@ -63,6 +65,7 @@ public class AuthFilter extends OncePerRequestFilter {
             }
             String subjectToken = header.substring(7).trim();
             UserPrincipal user = tokens.verify(subjectToken, clock.instant());
+            revocation.enforce(user, requestId(request));
             user = scopeVersions.enforce(user, requestId(request), Profiles.localOrTestOnly(environment));
             request.setAttribute(SUBJECT_TOKEN, subjectToken);
             rejectMismatch("X-Tenant-Id", request, user.tenantId());

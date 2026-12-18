@@ -10,6 +10,7 @@ import java.security.MessageDigest;
 import java.time.Instant;
 import java.util.Base64;
 import java.util.Set;
+import java.util.UUID;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 import org.springframework.stereotype.Component;
@@ -26,6 +27,11 @@ public class HmacTokens {
     }
 
     public String issue(UserPrincipal user, String secret, Instant expiresAt) {
+        String jti = user.jti() == null || user.jti().isBlank() ? UUID.randomUUID().toString() : user.jti();
+        return issue(user, secret, expiresAt, jti);
+    }
+
+    public String issue(UserPrincipal user, String secret, Instant expiresAt, String jti) {
         try {
             String header = ENCODER.encodeToString("{\"alg\":\"HS256\",\"typ\":\"JWT\"}".getBytes(StandardCharsets.UTF_8));
             ObjectNode payload = mapper.createObjectNode();
@@ -36,6 +42,9 @@ public class HmacTokens {
             payload.put("scopeVer", user.scopeVer());
             payload.put("name", user.name());
             payload.put("exp", expiresAt.getEpochSecond());
+            if (jti != null) {
+                payload.put("jti", jti);
+            }
             String body = ENCODER.encodeToString(mapper.writeValueAsBytes(payload));
             String signing = header + "." + body;
             return signing + "." + ENCODER.encodeToString(sign(secret, signing));
@@ -73,6 +82,7 @@ public class HmacTokens {
                 default -> "SELF";
             };
             Set<Long> visible = "ALL".equals(scope) ? Set.of() : Set.of(dept);
+            String jti = payload.path("jti").asText("");
             return new UserPrincipal(
                     payload.path("sub").asLong(),
                     payload.path("tid").asLong(),
@@ -82,7 +92,7 @@ public class HmacTokens {
                     payload.path("name").asText(""),
                     scope,
                     visible
-            );
+            ).withJti(jti);
         } catch (AiException ex) {
             throw ex;
         } catch (Exception ex) {

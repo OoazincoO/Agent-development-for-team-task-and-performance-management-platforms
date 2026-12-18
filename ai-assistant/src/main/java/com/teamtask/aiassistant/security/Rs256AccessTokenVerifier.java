@@ -55,7 +55,8 @@ public class Rs256AccessTokenVerifier implements AccessTokenVerifier {
             Set<Long> visible = "ALL".equals(scope) ? Set.of() : Set.of(deptId);
             String primary = roles.contains("SUPER_ADMIN") ? "SUPER_ADMIN"
                     : roles.contains("DEPT_LEADER") ? "DEPT_LEADER" : "EMPLOYEE";
-            return new UserPrincipal(userId, tenantId, deptId, primary, scopeVer, "", scope, visible, roles);
+            return new UserPrincipal(userId, tenantId, deptId, primary, scopeVer, "", scope, visible, roles)
+                    .withJti(claims.getId());
         } catch (AiException ex) {
             throw ex;
         } catch (Exception ex) {
