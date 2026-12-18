@@ -43,6 +43,22 @@ public class CallerResolver {
         }
     }
 
+    public long requireActorUserId(HttpServletRequest request) {
+        return requireActor(request).userId;
+    }
+
+    public long requireActorTenantId(HttpServletRequest request) {
+        return requireActor(request).tenantId;
+    }
+
+    private ParsedToken requireActor(HttpServletRequest request) {
+        ParsedToken token = parse(request.getHeader("Authorization"));
+        if (token == null) {
+            throw new GatewayException(401, "UNAUTHORIZED", "凭证变更必须携带已认证操作者");
+        }
+        return token;
+    }
+
     private ParsedToken parse(String authorization) {
         if (authorization == null || authorization.isBlank()) {
             return null;
@@ -100,6 +116,13 @@ public class CallerResolver {
         }
         int at = header.lastIndexOf('@');
         return new String[]{header.substring(0, at), header.substring(at + 1)};
+    }
+
+    public static String traceId(HttpServletRequest request) {
+        if (request == null) {
+            return null;
+        }
+        return splitTrace(request.getHeader("traceparent"))[0];
     }
 
     private static String[] splitTrace(String header) {

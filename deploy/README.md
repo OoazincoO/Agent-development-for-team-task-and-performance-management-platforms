@@ -7,7 +7,7 @@
 - PostgreSQL 16，镜像 `pgvector/pgvector:pg16`。业务迁移会执行 `CREATE EXTENSION vector`。首次初始化时会创建 AI 服务使用的 `ai_rw` 角色
 - Redis
 - RabbitMQ（含管理界面端口）
-- `llm-gateway`：用仓库里的 Dockerfile 构建。默认 `LLM_GATEWAY_UPSTREAM=mock`，不访问 DeepSeek。数据库迁移在网关启动时执行
+- `llm-gateway`：用仓库里的 Dockerfile 构建。默认 `LLM_GATEWAY_UPSTREAM=mock`，不访问 DeepSeek。Compose 使用 `local,postgres` 和 `LLM_GATEWAY_AUTH_MODE=dev`，只为本地演示能启动。数据库迁移在网关启动时执行
 - `ai-assistant`：本地演示服务，模型与业务写入都走 Mock。compose 显式设置 `local` profile；镜像本身不带这个默认值
 
 `observability/` 留给以后的演示观测组件，目前没有服务定义。

@@ -1,0 +1,3 @@
+# 仅本地冒烟。生产 profile 禁止 auth-mode=dev，见 AuthModeGuard。
+llmgw:
+  auth-mode: dev

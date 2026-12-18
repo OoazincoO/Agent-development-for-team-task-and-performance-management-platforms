@@ -45,7 +45,7 @@ public final class JdbcLlmUsageStore implements LlmUsageStore {
             ps.setString(i++, row.promptVersion());
             ps.setString(i++, row.modelRequested());
             ps.setString(i++, row.modelFinal());
-            ps.setString(i++, row.logicalModel());
+            ps.setString(i++, UsageColumns.logicalModel(row.logicalModel()));
             ps.setString(i++, row.actualModel());
             ps.setString(i++, row.thinkingMode());
             ps.setInt(i++, row.modelConfigVersion());

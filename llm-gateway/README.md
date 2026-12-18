@@ -10,8 +10,10 @@ LLM 网关的可运行骨架。技术栈与业务后端一致：Java 21、Spring
 
 ```bash
 mvn -B verify
-mvn spring-boot:run
+SPRING_PROFILES_ACTIVE=local mvn spring-boot:run
 ```
+
+`local` / `test` profile 才允许 `auth-mode=dev`（见 `application-local.yml`）。默认 profile 或不写 `LLM_GATEWAY_AUTH_MODE` 时进程拒绝启动。
 
 服务监听 `8081`。
 
@@ -29,7 +31,7 @@ curl -N localhost:8081/v1/chat/completions \
 
 `model` 只能填逻辑名 `chat`、`reasoner`，或 `feature-default`（按 `X-AI-Feature` 取档位）。具体型号只出现在 `config/model-routing.yaml` 和响应头 `X-Model-Final`（例如 `chat:deepseek-flash`）。对话档请求体会显式带 `thinking.type=disabled`。
 
-开发态鉴权：没有 `Authorization` 时按租户 `1` 放行，方便本地冒烟。管理接口要求请求头 `X-Actor-Role: PLATFORM_ADMIN`。这不是生产鉴权，见下方「尚未完成」。
+开发态鉴权只在 `local` / `test` profile 可用。对话接口没有 `Authorization` 时按租户 `1` 放行。管理接口要求 `X-Actor-Role: PLATFORM_ADMIN`，凭证写入的 `updated_by` 取 `Authorization: Bearer dev:<租户>:<部门>:<用户>:USER` 里的用户，请求体里的 `updated_by` 会被忽略。
 
 ## Mock 与真实调用
 
@@ -39,7 +41,7 @@ curl -N localhost:8081/v1/chat/completions \
 | `LLM_GATEWAY_CALL_MODE` | `LIVE` | 上游为 deepseek 时：`LIVE` / `RECORD` / `REPLAY_STRICT` / `REPLAY_FIRST`。上游为 mock 时计量记 `call_mode=MOCK` |
 | `LLM_GATEWAY_MASTER_KEY` | 空 | Base64 编码的 32 字节主密钥。只有保存/解密凭证时需要 |
 | `LLM_GATEWAY_BASE_URL_ALLOWLIST` | `https://api.deepseek.com` | Base URL 白名单，逗号分隔。不允许自由填写 |
-| `SPRING_PROFILES_ACTIVE` | （空） | 设为 `postgres` 后把凭证和 `llm_usage` 写入数据库 |
+| `SPRING_PROFILES_ACTIVE` | （空） | 落库要有 `postgres`。本地演示还要加上 `local`，否则不能用 `auth-mode=dev` |
 
 Mock 模式下用户消息包含 `MOCK_INVALID_JSON` 且带 `metadata.schema_id` 时，模拟上游先返回空白，网关做一次 Schema 修复，流式响应里会先出现 `data: {"status":"repairing"}`。
 
@@ -48,17 +50,18 @@ Mock 模式下用户消息包含 `MOCK_INVALID_JSON` 且带 `metadata.schema_id`
 ```bash
 export LLM_GATEWAY_MASTER_KEY="$(openssl rand -base64 32)"
 export LLM_GATEWAY_UPSTREAM=deepseek
-export SPRING_PROFILES_ACTIVE=postgres
+export SPRING_PROFILES_ACTIVE=local,postgres
 mvn spring-boot:run
 ```
 
-然后由 `PLATFORM_ADMIN` 调用：
+`local` 与 `postgres` 要同时打开：`postgres` 才落库，`local` 才允许当前的 dev 鉴权。然后由 `PLATFORM_ADMIN` 调用。操作者来自令牌，不看来自体里的 `updated_by`：
 
 ```bash
 curl -s -X PUT localhost:8081/admin/v1/model-settings/credential \
   -H 'content-type: application/json' \
   -H 'X-Actor-Role: PLATFORM_ADMIN' \
-  -d '{"base_url":"https://api.deepseek.com","api_key":"<只在这次请求里出现>","updated_by":1}'
+  -H 'Authorization: Bearer dev:1:-:42:USER' \
+  -d '{"base_url":"https://api.deepseek.com","api_key":"<只在这次请求里出现>"}'
 ```
 
 接口只回 `credential_id` 和掩码 `****` + 末 4 位，不回明文、密文或指纹。这个写接口只写入平台默认 Key（`tenant_id` 为空）。请求体或查询参数里带上其他 `tenant_id` / `scope` 会返回 400 `CREDENTIAL_SCOPE_NOT_ALLOWED`，不会新建或覆盖别的凭证。出站 HTTP 客户端固定 `Redirect.NEVER`，3xx 当作错误，不会跟着跳转把凭证再发出去。Mock 上游时，保存前的校验是桩：`sk-invalid…` 视为认证失败并保留旧 Key，`sk-nobalance…` 视为余额不足。`LLM_GATEWAY_UPSTREAM=deepseek` 时，保存前改为请求白名单内的 `GET /v1/models`。校验失败不会覆盖旧 Key。保存成功后进程内配置版本 `model_config_version` 加 1，下一次请求即用新 Key，不必重启。
@@ -80,10 +83,11 @@ curl -s -X PUT localhost:8081/admin/v1/model-settings/tiers/chat \
 
 - Flyway 历史表是 `llmgw.flyway_history_llmgw`（`spring.flyway.default-schema=llmgw`、`spring.flyway.table=flyway_history_llmgw`），不使用默认的 `flyway_schema_history`，因此可以和后端底座的 `public.flyway_schema_history` 写在同一个库里。
 - `llmgw.model_credential`：`tenant_id` 为空表示平台默认。API Key 用每行独立的 DEK 做 AES-256-GCM，DEK 再用环境变量里的主密钥包一层。`dek_ciphertext` 的前 12 字节是 DEK 的 GCM IV（设计表没有单独的 `dek_iv` 列）。
+- 凭证新增、更换、吊销、校验失败都经 `CredentialAuditSink` 记一条结构化日志，含事件类型、结果、已认证操作者、凭证 ID、请求 ID、Key 末 4 位和时间。不记明文、密文或指纹。末四位为空也记，不抛异常。凭证接口还没有传入请求 ID 时，`request_id` 使用当前 trace id（事件上的 trace、MDC 的 `traceId`/`trace_id`，或请求头 `traceparent`）。#7 已经在 main 上创建 `audit.audit_log`，`audit.append_audit_log` 也在。函数要求 `p_tenant_id` 等于 `current_setting('app.tenant_id')`，`p_id` 由调用方提供（表上没有序列），`result` 只能是 `SUCCESS`/`DENIED`/`FAILURE`，表上还有 FORCE RLS。`EXECUTE` 只授给 `app_rw`、`obs_ops`、`ai_rw`，`USAGE ON SCHEMA audit` 也没有给网关。网关没有自己的数据库角色，所以这里不加授权迁移，仍然只写日志。在真实认证接入之前，审计里的操作者来自未签名的 `dev:` 令牌，不可信。
 - `llmgw.model_setting`：配置版本。
-- `obs.llm_usage`：本版是非分区表，字段按可观测文档 Q6 命名。不存 Key 明文、指纹或末四位。不设 `mode` 列；降级看 `degrade_reason`。
+- `obs.llm_usage`：本版迁移是非分区表，字段按可观测文档 Q6 命名。不存 Key 明文、指纹或末四位。不设 `mode` 列；降级看 `degrade_reason`。写入 `logical_model` 时用大写（`CHAT`、`REASONER`、`RULE_TEMPLATE`），对外接口仍是小写 `chat` / `reasoner`。`call_mode=MOCK` 原样写入。若后端已经先建了分区表，启动时会先把分区表改名让开，等 V1 跑完再换回来，见 `LlmUsagePartitionHandoff`。
 
-`deploy/docker-compose.yml` 里的 `llm-gateway` 服务使用 `postgres` profile，并依赖本目录的 `Dockerfile`。口令与 `.env.example` 一样只是本地占位。
+`deploy/docker-compose.yml` 里的 `llm-gateway` 服务是本地演示：`SPRING_PROFILES_ACTIVE=local,postgres`，`LLM_GATEWAY_AUTH_MODE=dev`。生产配置不要加 `local`，也不要放宽非 local/test 对 dev 的拒绝。口令与 `.env.example` 一样只是本地占位。
 
 ## 测试
 

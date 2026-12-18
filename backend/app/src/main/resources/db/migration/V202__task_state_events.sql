@@ -1,20 +1,31 @@
 -- 任务与日报等领域事件落库表。统计服务消费 Outbox / 前端埋点后写入。
 -- 不建 biz.task、biz.task_transition、biz.task_due_change、biz.outbox_event、biz.task_dependency。
--- 历史表和改期表由架构师放在 backend/src/main/resources/db/migration 的 V1–V99。
+-- 历史表和改期表由架构师放在 backend/app/src/main/resources/db/migration 的 V1–V99。
+-- 原草稿 V100__task_state_events.sql。版本改为 V202：必须排在 V201 之后，因为 obs_ops 由 V200 创建。
 -- 统计 SQL 引用 biz.task_transition（待验收码 PENDING_ACCEPT）和 biz.task_due_change。
 -- 依据：docs/observability/效能度量与可观测性设计.md §2.1、§2.3。
 
 CREATE SCHEMA IF NOT EXISTS obs;
 
-DO $$
+-- obs_owner、tpm_app、obs_etl 不存在才创建，NOLOGIN、NOBYPASSRLS，不设口令。
+-- obs_ops 只由 V200__audit_append_only_hash_chain.sql 创建，这里不创建。
+-- 不依赖 db/migration-drafts/roles.sql。写法与 V201 的幂等建角色相同。
+DO $body$
 BEGIN
-    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'obs_owner')
-       OR NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'tpm_app')
-       OR NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'obs_etl')
-       OR NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'obs_ops') THEN
-        RAISE EXCEPTION '缺少 obs_owner / tpm_app / obs_etl / obs_ops，请先执行 db/migration-drafts/roles.sql';
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'obs_owner') THEN
+        CREATE ROLE obs_owner NOLOGIN NOBYPASSRLS;
     END IF;
-END $$;
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'tpm_app') THEN
+        CREATE ROLE tpm_app NOLOGIN NOBYPASSRLS;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'obs_etl') THEN
+        CREATE ROLE obs_etl NOLOGIN NOBYPASSRLS;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'obs_ops') THEN
+        RAISE EXCEPTION '缺少角色 obs_ops。该角色由 V200__audit_append_only_hash_chain.sql 创建，请先执行该迁移';
+    END IF;
+END
+$body$;
 
 -- 租户策略：current_setting('app.tenant_id')，不带 missing_ok。
 -- 未设置该参数时查询会失败（SQLSTATE 42704），对应安全验收 SEC-20。
