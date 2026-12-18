@@ -16,8 +16,15 @@ public record CredentialAuditEvent(
     public static final String VERIFY_FAILED = "MODEL_KEY_VERIFY_FAILED";
 
     public CredentialAuditEvent {
-        if (keyLast4 != null && keyLast4.length() != 4) {
-            throw new IllegalArgumentException("audit detail only accepts the last 4 characters of a key");
+        if (keyLast4 != null) {
+            String trimmed = keyLast4.trim();
+            if (trimmed.isEmpty()) {
+                keyLast4 = null;
+            } else if (trimmed.length() != 4) {
+                throw new IllegalArgumentException("audit detail only accepts the last 4 characters of a key");
+            } else {
+                keyLast4 = trimmed;
+            }
         }
     }
 

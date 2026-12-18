@@ -69,6 +69,19 @@
             <artifactId>embedded-postgres</artifactId>
             <version>2.1.0</version>
             <scope>test</scope>
+            <exclusions>
+                <exclusion>
+                    <groupId>io.zonky.test.postgres</groupId>
+                    <artifactId>embedded-postgres-binaries-linux-amd64</artifactId>
+                </exclusion>
+            </exclusions>
+        </dependency>
+        <!-- 与本地 compose 的 postgres:16 对齐。V204 的视图使用了 PostgreSQL 15 起才有的 security_invoker。 -->
+        <dependency>
+            <groupId>io.zonky.test.postgres</groupId>
+            <artifactId>embedded-postgres-binaries-linux-amd64</artifactId>
+            <version>16.4.0</version>
+            <scope>test</scope>
         </dependency>
     </dependencies>
 

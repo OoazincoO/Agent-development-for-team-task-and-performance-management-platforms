@@ -41,7 +41,7 @@ curl -N localhost:8081/v1/chat/completions \
 | `LLM_GATEWAY_CALL_MODE` | `LIVE` | 上游为 deepseek 时：`LIVE` / `RECORD` / `REPLAY_STRICT` / `REPLAY_FIRST`。上游为 mock 时计量记 `call_mode=MOCK` |
 | `LLM_GATEWAY_MASTER_KEY` | 空 | Base64 编码的 32 字节主密钥。只有保存/解密凭证时需要 |
 | `LLM_GATEWAY_BASE_URL_ALLOWLIST` | `https://api.deepseek.com` | Base URL 白名单，逗号分隔。不允许自由填写 |
-| `SPRING_PROFILES_ACTIVE` | （空） | 设为 `postgres` 后把凭证和 `llm_usage` 写入数据库 |
+| `SPRING_PROFILES_ACTIVE` | （空） | 落库要有 `postgres`。本地演示还要加上 `local`，否则不能用 `auth-mode=dev` |
 
 Mock 模式下用户消息包含 `MOCK_INVALID_JSON` 且带 `metadata.schema_id` 时，模拟上游先返回空白，网关做一次 Schema 修复，流式响应里会先出现 `data: {"status":"repairing"}`。
 
@@ -83,11 +83,11 @@ curl -s -X PUT localhost:8081/admin/v1/model-settings/tiers/chat \
 
 - Flyway 历史表是 `llmgw.flyway_history_llmgw`（`spring.flyway.default-schema=llmgw`、`spring.flyway.table=flyway_history_llmgw`），不使用默认的 `flyway_schema_history`，因此可以和后端底座的 `public.flyway_schema_history` 写在同一个库里。
 - `llmgw.model_credential`：`tenant_id` 为空表示平台默认。API Key 用每行独立的 DEK 做 AES-256-GCM，DEK 再用环境变量里的主密钥包一层。`dek_ciphertext` 的前 12 字节是 DEK 的 GCM IV（设计表没有单独的 `dek_iv` 列）。
-- 凭证新增、更换、吊销、校验失败都经 `CredentialAuditSink` 记一条结构化日志，只含事件类型、已认证操作者、Key 末 4 位和时间。`audit.audit_log` 仍由未合入的 #7 创建，所以现在不调用 `audit.append_audit_log`，也不加授权迁移。#7 合入后把这个实现换成对该函数的调用。
+- 凭证新增、更换、吊销、校验失败都经 `CredentialAuditSink` 记一条结构化日志，含事件类型、结果、已认证操作者、凭证 ID、请求 ID、Key 末 4 位和时间。不记明文、密文或指纹。末四位为空也记，不抛异常。`audit.audit_log` 仍由未合入的 #7 创建，所以现在不调用 `audit.append_audit_log`，也不加授权迁移。#7 合入后把这个实现换成对该函数的调用。在 #7 的真实认证接入之前，审计里的操作者来自未签名的 `dev:` 令牌，不可信。
 - `llmgw.model_setting`：配置版本。
-- `obs.llm_usage`：本版是非分区表，字段按可观测文档 Q6 命名。不存 Key 明文、指纹或末四位。不设 `mode` 列；降级看 `degrade_reason`。
+- `obs.llm_usage`：本版迁移是非分区表，字段按可观测文档 Q6 命名。不存 Key 明文、指纹或末四位。不设 `mode` 列；降级看 `degrade_reason`。写入 `logical_model` 时用大写（`CHAT`、`REASONER`、`RULE_TEMPLATE`），对外接口仍是小写 `chat` / `reasoner`。`call_mode=MOCK` 原样写入。若后端已经先建了分区表，启动时会先把分区表改名让开，等 V1 跑完再换回来，见 `LlmUsagePartitionHandoff`。
 
-`deploy/docker-compose.yml` 里的 `llm-gateway` 服务使用 `postgres` profile，并依赖本目录的 `Dockerfile`。口令与 `.env.example` 一样只是本地占位。
+`deploy/docker-compose.yml` 里的 `llm-gateway` 服务是本地演示：`SPRING_PROFILES_ACTIVE=local,postgres`，`LLM_GATEWAY_AUTH_MODE=dev`。生产配置不要加 `local`，也不要放宽非 local/test 对 dev 的拒绝。口令与 `.env.example` 一样只是本地占位。
 
 ## 测试
 

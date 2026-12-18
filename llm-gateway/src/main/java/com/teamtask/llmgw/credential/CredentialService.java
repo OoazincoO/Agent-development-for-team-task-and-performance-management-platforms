@@ -84,6 +84,7 @@ public class CredentialService {
     public Map<String, Object> revokePlatform(long actorUserId, long actorTenantId) {
         ModelCredential row = repository.findPlatformDefault()
                 .orElseThrow(() -> new GatewayException(404, "CREDENTIAL_NOT_FOUND", "没有平台默认凭证"));
+        // key_last4 为空时仍记审计。事件只接受 null 或恰好 4 个字符，不会把整把 Key 写进去。
         String last4 = row.keyLast4();
         repository.revoke(row.id());
         int version = settings.bump("revoke", actorUserId);

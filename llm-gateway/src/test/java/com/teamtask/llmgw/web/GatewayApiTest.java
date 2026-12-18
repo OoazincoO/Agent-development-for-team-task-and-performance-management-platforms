@@ -350,10 +350,14 @@ class GatewayApiTest extends GatewayWebTest {
 
         var lines = appender.list.stream().map(ILoggingEvent::getFormattedMessage).toList();
         assertThat(lines).hasSize(4);
-        assertThat(lines.get(0)).contains("action=MODEL_KEY_CREATED").contains("actor_user_id=42").contains("key_last4=abcd").contains("at=");
-        assertThat(lines.get(1)).contains("action=MODEL_KEY_REPLACED").contains("actor_user_id=42").contains("key_last4=wxyz");
-        assertThat(lines.get(2)).contains("action=MODEL_KEY_VERIFY_FAILED").contains("actor_user_id=42").contains("key_last4=zzzz");
-        assertThat(lines.get(3)).contains("action=MODEL_KEY_REVOKED").contains("actor_user_id=42").contains("key_last4=wxyz");
+        assertThat(lines.get(0)).contains("action=MODEL_KEY_CREATED").contains("result=SUCCESS")
+                .contains("actor_user_id=42").contains("credential_id=").contains("request_id=").contains("key_last4=abcd").contains("at=");
+        assertThat(lines.get(1)).contains("action=MODEL_KEY_REPLACED").contains("result=SUCCESS")
+                .contains("actor_user_id=42").contains("key_last4=wxyz");
+        assertThat(lines.get(2)).contains("action=MODEL_KEY_VERIFY_FAILED").contains("result=FAILURE")
+                .contains("actor_user_id=42").contains("credential_id=null").contains("request_id=null").contains("key_last4=zzzz");
+        assertThat(lines.get(3)).contains("action=MODEL_KEY_REVOKED").contains("result=SUCCESS")
+                .contains("actor_user_id=42").contains("key_last4=wxyz");
         assertThat(lines).allSatisfy(line -> {
             assertThat(line).doesNotContain(KEY);
             assertThat(line).doesNotContain("sk-test-not-a-real-key-wxyz");

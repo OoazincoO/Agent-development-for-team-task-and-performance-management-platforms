@@ -102,7 +102,7 @@ class PostgresPersistenceConfig {
                 dataSource,
                 env.getProperty("spring.flyway.default-schema", GatewayFlyway.SCHEMA),
                 env.getProperty("spring.flyway.table", GatewayFlyway.TABLE));
-        flyway.migrate();
+        LlmUsagePartitionHandoff.migrate(dataSource, flyway);
         return flyway;
     }
 

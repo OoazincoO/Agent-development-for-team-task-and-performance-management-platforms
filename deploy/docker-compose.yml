@@ -55,7 +55,9 @@ services:
       context: ../llm-gateway
     image: teamtask/llm-gateway:local
     environment:
-      SPRING_PROFILES_ACTIVE: postgres
+      # 仅这份本地/演示 compose。local 才允许 auth-mode=dev；不要把 local 或 dev 写进生产配置。
+      SPRING_PROFILES_ACTIVE: local,postgres
+      LLM_GATEWAY_AUTH_MODE: dev
       LLM_GATEWAY_UPSTREAM: ${LLM_GATEWAY_UPSTREAM:-mock}
       LLM_GATEWAY_CALL_MODE: ${LLM_GATEWAY_CALL_MODE:-LIVE}
       LLM_GATEWAY_MASTER_KEY: ${LLM_GATEWAY_MASTER_KEY:-}
