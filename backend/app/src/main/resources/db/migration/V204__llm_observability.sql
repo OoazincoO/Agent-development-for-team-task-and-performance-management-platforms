@@ -1,7 +1,8 @@
 -- AI 调用、工具调用、网关计量、线上评审。
 -- 原草稿 V102__llm_observability.sql，版本改为 V204。
 -- 字段按设计文档 §2.4、§2.5 和 Q6：只用 credential_id，不记 Key 指纹或末四位。
--- 不建 mode 列。真实模型成功 = degrade_reason IS NULL 且 status = OK，并排除回放。
+-- 不建 mode 列。真实模型成功 = call_mode IN ('LIVE','RECORD') 且 degrade_reason IS NULL 且 status = OK。
+-- REPLAY 与 MOCK 都要排除。不能只看 is_replay，MOCK 的 is_replay 是 false。
 -- 线上评审只存分数和固定原因码。
 -- 依据：效能度量设计 §2.4、§2.5、§6.2；AI 工程设计 Q6、Q7；eval/scorers/judge_codes.py。
 
@@ -86,7 +87,60 @@ $$;
 REVOKE ALL ON FUNCTION obs.online_eval_payload_ok(text, jsonb, text[]) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION obs.online_eval_payload_ok(text, jsonb, text[]) TO tpm_app, obs_etl;
 
-CREATE TABLE obs.llm_usage (
+-- 网关 V1 和本文件都会 CREATE TABLE obs.llm_usage，历史表各自独立。
+-- 没有这张表：按下面的分区定义创建，repair_kind 为 VARCHAR(16)。
+-- 已有非分区表（网关最小表）：改名为 llm_usage_legacy，避开会撞名的索引和主键，再建分区表，拷贝后核对行数并删掉旧表。
+-- 拷贝时 logical_model 用 upper()（chat/reasoner/rule_template → CHAT/REASONER/RULE_TEMPLATE），call_mode 原样保留，MOCK 不改写。
+-- 已经是分区表：不重建。
+-- 索引、RLS、授权和 obs.v_llm_real_model_call 都在拷贝之后。
+DO $prep$
+DECLARE
+    relkind "char";
+    idx_name text;
+    con_name text;
+BEGIN
+    SELECT c.relkind INTO relkind
+    FROM pg_class c
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname = 'obs'
+      AND c.relname = 'llm_usage'
+      AND c.relkind IN ('r', 'p');
+
+    IF relkind IS NULL OR relkind = 'p' THEN
+        RETURN;
+    END IF;
+
+    ALTER TABLE obs.llm_usage RENAME TO llm_usage_legacy;
+
+    FOR idx_name IN
+        SELECT ic.relname
+        FROM pg_index i
+        JOIN pg_class ic ON ic.oid = i.indexrelid
+        JOIN pg_class tc ON tc.oid = i.indrelid
+        JOIN pg_namespace n ON n.oid = tc.relnamespace
+        WHERE n.nspname = 'obs'
+          AND tc.relname = 'llm_usage_legacy'
+          AND ic.relname IN ('idx_lu_trace', 'idx_lu_cfg', 'llm_usage_pkey')
+    LOOP
+        EXECUTE format('ALTER INDEX obs.%I RENAME TO %I', idx_name, idx_name || '_legacy');
+    END LOOP;
+
+    FOR con_name IN
+        SELECT con.conname
+        FROM pg_constraint con
+        WHERE con.conrelid = 'obs.llm_usage_legacy'::regclass
+          AND con.conname IN ('llm_usage_pkey', 'idx_lu_trace', 'idx_lu_cfg')
+    LOOP
+        EXECUTE format(
+            'ALTER TABLE obs.llm_usage_legacy RENAME CONSTRAINT %I TO %I',
+            con_name,
+            con_name || '_legacy'
+        );
+    END LOOP;
+END
+$prep$;
+
+CREATE TABLE IF NOT EXISTS obs.llm_usage (
     gateway_request_id  CHAR(26)      NOT NULL,
     tenant_id           BIGINT        NOT NULL,
     dept_id             BIGINT,
@@ -147,7 +201,7 @@ CREATE TABLE obs.llm_usage (
     CONSTRAINT chk_llm_usage_logical_model CHECK (
         logical_model IN ('CHAT', 'REASONER', 'EMBEDDING', 'RULE_TEMPLATE')
     ),
-    CONSTRAINT chk_llm_usage_call_mode CHECK (call_mode IN ('LIVE', 'RECORD', 'REPLAY')),
+    CONSTRAINT chk_llm_usage_call_mode CHECK (call_mode IN ('LIVE', 'RECORD', 'REPLAY', 'MOCK')),
     CONSTRAINT chk_llm_usage_feature CHECK (feature IN (
         'DECOMPOSE', 'DAILY_REPORT', 'RISK_ALERT', 'EFFICIENCY_REPORT', 'NLQ', 'EMBEDDING', 'EVAL'
     )),
@@ -195,7 +249,7 @@ CREATE TABLE obs.llm_usage (
 ) PARTITION BY RANGE (started_at);
 
 COMMENT ON TABLE obs.llm_usage IS
-    '网关每次请求一行，含缓存命中。费用的唯一计量来源。没有 mode 列，也没有 Key 指纹或 credential_last4。真实模型成功看 degrade_reason IS NULL 且 status = OK 且 is_replay = false。';
+    '网关每次请求一行，含缓存命中。费用的唯一计量来源。没有 mode 列，也没有 Key 指纹或 credential_last4。真实模型成功和费用只认 call_mode 为 LIVE 或 RECORD，且真实模型成功还要 degrade_reason 为空、status = OK。不能只看 is_replay，MOCK 也会被算进去。';
 COMMENT ON COLUMN obs.llm_usage.credential_id IS
     'llmgw.model_credential 的行 ID。只存 ID，不存 Key 的任何部分。';
 COMMENT ON COLUMN obs.llm_usage.logical_model IS
@@ -206,25 +260,82 @@ COMMENT ON COLUMN obs.llm_usage.repair_retries IS
     'Schema 修复和业务规则修复合计，所有功能上限 1 次。';
 COMMENT ON COLUMN obs.llm_usage.degrade_reason IS
     '降级原因。为空表示没有降级。不另设 mode 字段。CHECK 只用设计 §2.4 的十个码。PR #6 网关没有写出 PRIMARY_ERROR、PRIMARY_TIMEOUT、LATENCY。';
-COMMENT ON COLUMN obs.llm_usage.is_replay IS '由 call_mode = REPLAY 生成。回放不计费，不进线上指标。';
+COMMENT ON COLUMN obs.llm_usage.is_replay IS
+    '由 call_mode = REPLAY 生成。回放不计费。MOCK 的 is_replay 为 false，真实模型成功和费用仍要限制 call_mode 为 LIVE 或 RECORD。';
 COMMENT ON COLUMN obs.llm_usage.input_hash IS '规范化输入的 SHA-256。不存提示词原文。';
 
-CREATE TABLE obs.llm_usage_2026_11 PARTITION OF obs.llm_usage
+CREATE TABLE IF NOT EXISTS obs.llm_usage_2026_11 PARTITION OF obs.llm_usage
     FOR VALUES FROM ('2026-11-01 00:00:00+08') TO ('2026-12-01 00:00:00+08');
-CREATE TABLE obs.llm_usage_2026_12 PARTITION OF obs.llm_usage
+CREATE TABLE IF NOT EXISTS obs.llm_usage_2026_12 PARTITION OF obs.llm_usage
     FOR VALUES FROM ('2026-12-01 00:00:00+08') TO ('2027-01-01 00:00:00+08');
-CREATE TABLE obs.llm_usage_2027_01 PARTITION OF obs.llm_usage
+CREATE TABLE IF NOT EXISTS obs.llm_usage_2027_01 PARTITION OF obs.llm_usage
     FOR VALUES FROM ('2027-01-01 00:00:00+08') TO ('2027-02-01 00:00:00+08');
-CREATE TABLE obs.llm_usage_2027_02 PARTITION OF obs.llm_usage
+CREATE TABLE IF NOT EXISTS obs.llm_usage_2027_02 PARTITION OF obs.llm_usage
     FOR VALUES FROM ('2027-02-01 00:00:00+08') TO ('2027-03-01 00:00:00+08');
 
--- 设计示例里 idx_lu_trace 只有 trace_id。§2.1 要求索引以 tenant_id 打头，这里改成两列。
-CREATE INDEX idx_lu_trace ON obs.llm_usage (tenant_id, trace_id);
-CREATE INDEX idx_lu_cost ON obs.llm_usage (tenant_id, started_at, feature, model_final);
-CREATE INDEX idx_lu_dept ON obs.llm_usage (tenant_id, dept_id, started_at);
-CREATE INDEX idx_lu_cfg ON obs.llm_usage (tenant_id, model_config_version, started_at);
+-- 旧表若存在，在索引、RLS、授权和视图之前拷贝。新列走默认值。repair_kind 写入 VARCHAR(16) 的新表。
+DO $copy$
+DECLARE
+    legacy_count bigint;
+    adopted_count bigint;
+BEGIN
+    IF to_regclass('obs.llm_usage_legacy') IS NULL THEN
+        RETURN;
+    END IF;
 
-CREATE VIEW obs.v_llm_real_model_call
+    IF EXISTS (
+        SELECT 1
+        FROM obs.llm_usage_legacy
+        WHERE started_at < TIMESTAMPTZ '2026-11-01 00:00:00+08'
+           OR started_at >= TIMESTAMPTZ '2027-03-01 00:00:00+08'
+    ) THEN
+        RAISE EXCEPTION 'obs.llm_usage_legacy 的 started_at 超出预建分区 2026-11 到 2027-02';
+    END IF;
+
+    INSERT INTO obs.llm_usage (
+        gateway_request_id, tenant_id, dept_id, user_id, trace_id,
+        feature, prompt_id, prompt_version, model_requested, model_final,
+        logical_model, actual_model, thinking_mode, model_config_version,
+        credential_id, credential_is_platform_default, call_mode,
+        upstream_status, price_band, trigger_type, user_action, quota_pool,
+        attempt_count, input_tokens, prompt_cache_hit_tokens, prompt_cache_miss_tokens,
+        output_tokens, reasoning_tokens, reasoning_content_returned,
+        repair_retries, repair_kind, schema_valid, stream_repairing,
+        cost_guard_triggered, token_estimated, cacheable, cache_hit,
+        degraded, degrade_reason, cost, duration_ms, status, error_code,
+        input_hash, started_at
+    )
+    SELECT
+        gateway_request_id, tenant_id, dept_id, user_id, trace_id,
+        feature, prompt_id, prompt_version, model_requested, model_final,
+        upper(logical_model), actual_model, thinking_mode, model_config_version,
+        credential_id, credential_is_platform_default, call_mode,
+        upstream_status, price_band, trigger_type, user_action, quota_pool,
+        attempt_count, input_tokens, prompt_cache_hit_tokens, prompt_cache_miss_tokens,
+        output_tokens, reasoning_tokens, reasoning_content_returned,
+        repair_retries, repair_kind, schema_valid, stream_repairing,
+        cost_guard_triggered, token_estimated, cacheable, cache_hit,
+        degraded, degrade_reason, cost, duration_ms, status, error_code,
+        input_hash, started_at
+    FROM obs.llm_usage_legacy;
+
+    SELECT count(*) INTO legacy_count FROM obs.llm_usage_legacy;
+    SELECT count(*) INTO adopted_count FROM obs.llm_usage;
+    IF adopted_count <> legacy_count THEN
+        RAISE EXCEPTION 'obs.llm_usage 接管后行数 % 与旧表 % 不一致', adopted_count, legacy_count;
+    END IF;
+
+    DROP TABLE obs.llm_usage_legacy;
+END
+$copy$;
+
+-- 设计示例里 idx_lu_trace 只有 trace_id。§2.1 要求索引以 tenant_id 打头，这里改成两列。
+CREATE INDEX IF NOT EXISTS idx_lu_trace ON obs.llm_usage (tenant_id, trace_id);
+CREATE INDEX IF NOT EXISTS idx_lu_cost ON obs.llm_usage (tenant_id, started_at, feature, model_final);
+CREATE INDEX IF NOT EXISTS idx_lu_dept ON obs.llm_usage (tenant_id, dept_id, started_at);
+CREATE INDEX IF NOT EXISTS idx_lu_cfg ON obs.llm_usage (tenant_id, model_config_version, started_at);
+
+CREATE OR REPLACE VIEW obs.v_llm_real_model_call
 WITH (security_invoker = true, security_barrier = true) AS
 SELECT
     tenant_id,
@@ -236,11 +347,15 @@ SELECT
     status,
     degrade_reason,
     is_replay,
-    (NOT is_replay AND degrade_reason IS NULL AND status = 'OK') AS real_model_ok
+    (
+        call_mode IN ('LIVE', 'RECORD')
+        AND degrade_reason IS NULL
+        AND status = 'OK'
+    ) AS real_model_ok
 FROM obs.llm_usage;
 
 COMMENT ON VIEW obs.v_llm_real_model_call IS
-    'A17 真实模型成功的行级判定。real_model_ok 为真表示未回放、未降级、调用成功。视图没有 mode 列。';
+    'A17 真实模型成功的行级判定。real_model_ok 仅在 call_mode 为 LIVE 或 RECORD、degrade_reason 为空且 status = OK 时为真。MOCK 和 REPLAY 都不是真实模型成功。视图没有 mode 列。';
 
 CREATE TABLE obs.ai_trace (
     trace_id            CHAR(32)      NOT NULL,
@@ -314,10 +429,11 @@ CREATE TABLE obs.ai_trace (
 ) PARTITION BY RANGE (started_at);
 
 COMMENT ON TABLE obs.ai_trace IS
-    '一次 AI 功能调用。没有 mode 列。降级用 degraded 和 degrade_level。真实模型成功率以 llm_usage.degrade_reason 为准，见 v_llm_real_model_call。';
+    '一次 AI 功能调用。没有 mode 列。降级用 degraded 和 degrade_level。真实模型成功率见 v_llm_real_model_call：call_mode 为 LIVE 或 RECORD，且 degrade_reason 为空，且 status = OK。';
 COMMENT ON COLUMN obs.ai_trace.model_final IS '逻辑名。规则兜底写 RULE_TEMPLATE。不写具体型号。';
 COMMENT ON COLUMN obs.ai_trace.biz_task_id IS '关联业务任务。拆解记父任务。链路属性用它，Prometheus 不用 task_id 做标签。';
-COMMENT ON COLUMN obs.ai_trace.degraded IS '发生降级时为 true。是否真实模型成功还要看 llm_usage.degrade_reason 是否为空。';
+COMMENT ON COLUMN obs.ai_trace.degraded IS
+    '发生降级时为 true。是否真实模型成功还要看 llm_usage：call_mode 为 LIVE 或 RECORD，degrade_reason 为空，且 status = OK。';
 
 CREATE TABLE obs.ai_trace_2026_11 PARTITION OF obs.ai_trace
     FOR VALUES FROM ('2026-11-01 00:00:00+08') TO ('2026-12-01 00:00:00+08');

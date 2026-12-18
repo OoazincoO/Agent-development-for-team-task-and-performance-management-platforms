@@ -25,7 +25,10 @@ V202–V205 在移入时没有被占用，所以没有再往后顺延。
 1. `V200__audit_append_only_hash_chain.sql` 和 `V201__audit_append_grant_ai_rw.sql` 已经在 `main` 上。安全同学要求不要改这两份文件，否则校验和对不上。
 2. `obs_ops` 由 V200 无条件 `CREATE ROLE`。V202 只检查它是否存在，不存在就报错，不再创建。
 3. Flyway 和 `security-db-tests` 都按版本号排序执行。若仍用 V100–V103，度量迁移会跑在 V200 之前，V100 里的 `obs_ops` 检查会失败。
-4. 所以改成 V202–V205，排在 V201 之后。除版本号、V202 的角色检查，以及 `obs.llm_usage.repair_kind` 从 `VARCHAR(12)` 放宽到 `VARCHAR(16)` 之外，表结构、约束、RLS、授权、分区没有改。`BUSINESS_RULE` 有 13 个字符，原来的列宽写不进去。网关迁移里的 `obs.llm_usage.repair_kind` 同样改为 `VARCHAR(16)`。视图 `obs.v_llm_real_model_call` 不投影这列。
+4. 所以改成 V202–V205，排在 V201 之后。已合入 main 的迁移不改，包括网关 `V1__llmgw_credential_and_usage.sql`（`repair_kind` 仍是 `VARCHAR(12)`）。
+5. V204 拥有 `obs.llm_usage` 的最终结构。表不存在时按分区表创建，`repair_kind` 为 `VARCHAR(16)`。若已有网关那张非分区表，先改名为 `obs.llm_usage_legacy`，避开 `idx_lu_trace`、`idx_lu_cfg` 和主键名，再建分区表并拷贝。拷贝时 `logical_model` 做 `upper()`，`call_mode` 原样保留。已经是分区表则不重建。`BUSINESS_RULE` 写入最终表。
+6. `chk_llm_usage_call_mode` 允许 `LIVE`、`RECORD`、`REPLAY`、`MOCK`。`logical_model` 仍只有大写的 `CHAT`、`REASONER`、`EMBEDDING`、`RULE_TEMPLATE`。
+7. `obs.v_llm_real_model_call.real_model_ok` 仅在 `call_mode IN ('LIVE','RECORD')` 且 `degrade_reason IS NULL` 且 `status = 'OK'` 时为真。MOCK 与 REPLAY 一样不算真实模型成功。日/周汇总、任务累计成本和 `ops_cost_daily` 的费用也只统计 `LIVE` 与 `RECORD`。
 
 请架构师确认这个改号。
 
@@ -37,7 +40,7 @@ V202–V205 在移入时没有被占用，所以没有再往后顺延。
 
 `roles.sql` 留在本目录，不进 Flyway，也不设口令。它不再创建 `obs_ops`：V200 的 `CREATE ROLE obs_ops` 没有 `IF NOT EXISTS`，脚本若先建出同名角色，V200 会失败。可以先执行 `roles.sql` 再跑迁移，也可以不执行，两种都能通过。登录账号不要写进仓库。需要看费用的人再 `GRANT obs_ops`。
 
-`CREATE ROLE` 不能放在事务块里。V200 在顶层创建角色，V202 用和 V201 一样的 `DO` 块在角色不存在时创建。用 psql 按文件执行即可。不要把这些文件包进一个显式事务。
+V200 在顶层创建角色，V202 用和 V201 一样的 `DO` 块在角色不存在时创建。PostgreSQL 16 上这些语句可以放在 Flyway 的事务里，并随事务回滚。
 
 ## 执行顺序
 
