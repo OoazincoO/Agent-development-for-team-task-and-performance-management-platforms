@@ -26,6 +26,7 @@ public class ProductionSecretCheck implements EnvironmentPostProcessor, Ordered 
         requireJdbcAuditSink(environment);
         requireSecret(environment, "ai.draft-key", "AI_DRAFT_KEY", DEMO_DRAFT_KEY);
         requireSecret(environment, "spring.datasource.password", "数据库口令", DEMO_PASSWORD);
+        requireSecret(environment, "spring.data.redis.password", "Redis 口令", DEMO_PASSWORD);
         requireSecret(environment, "spring.flyway.password", "Flyway 口令", DEMO_PASSWORD);
         requireSecret(environment, "spring.flyway.placeholders.aiRwPassword", "AI_DB_PASSWORD", DEMO_PASSWORD);
         requireSecret(environment, "spring.flyway.placeholders.aiJobPassword", "AI_JOB_DB_PASSWORD", DEMO_JOB_PASSWORD);

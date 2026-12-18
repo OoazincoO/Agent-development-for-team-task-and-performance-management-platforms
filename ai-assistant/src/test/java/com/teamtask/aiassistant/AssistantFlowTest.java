@@ -72,6 +72,34 @@ class AssistantFlowTest {
     }
 
     @Test
+    void llmUsageAcceptsBusinessRuleAndMockCallMode() throws Exception {
+        execTenant(1, """
+                insert into obs.llm_usage (
+                    gateway_request_id, tenant_id, feature, model_requested, logical_model,
+                    model_config_version, trigger_type, quota_pool, repair_kind,
+                    duration_ms, status, started_at
+                ) values (
+                    'businessrulekind0000000001', 1, 'DECOMPOSE', 'CHAT', 'CHAT',
+                    0, 'USER', 'MANUAL', 'BUSINESS_RULE', 1, 'OK', timestamptz '2026-12-18 00:00:00+00'
+                )
+                """);
+        execTenant(1, """
+                insert into obs.llm_usage (
+                    gateway_request_id, tenant_id, feature, model_requested, logical_model,
+                    model_config_version, trigger_type, quota_pool, call_mode,
+                    duration_ms, status, started_at
+                ) values (
+                    'mockcallmode00000000000001', 1, 'DECOMPOSE', 'CHAT', 'CHAT',
+                    0, 'USER', 'MANUAL', 'MOCK', 1, 'OK', timestamptz '2026-12-18 00:00:00+00'
+                )
+                """);
+        assertEquals("BUSINESS_RULE", column(1,
+                "select repair_kind from obs.llm_usage where gateway_request_id = 'businessrulekind0000000001'"));
+        assertEquals("MOCK", column(1,
+                "select trim(call_mode) from obs.llm_usage where gateway_request_id = 'mockcallmode00000000000001'"));
+    }
+
+    @Test
     void splitConfirmRevertAndTraceShape() throws Exception {
         JsonNode done = done(split("{\"taskId\":1001}", null));
         assertFalse(done.has("mode"));

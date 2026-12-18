@@ -1,6 +1,8 @@
 -- 测试专用。生产迁移不建 obs.*。
 -- 列定义复制自 #4 的 V102__llm_observability.sql，便于在 obs 迁移落地前跑集成测试。
--- 不增加 V102 没有的列。
+-- 不增加 V102 没有的列。obs.ai_trace 与 obs.ai_span 的定义保持不变。
+-- obs.llm_usage.repair_kind 与 call_mode 检查按 main 的 V204 放宽。
+-- 这里给 ai_rw 的 obs 授权只存在于测试库；生产授权留到后端 V207。
 
 CREATE SCHEMA IF NOT EXISTS obs;
 
@@ -40,7 +42,7 @@ CREATE TABLE obs.llm_usage (
     embed_input_count   INT,
     queue_ms            INT,
     repair_retries      SMALLINT      NOT NULL DEFAULT 0,
-    repair_kind         VARCHAR(12),
+    repair_kind         VARCHAR(16),
     schema_valid        BOOLEAN,
     stream_repairing    BOOLEAN       NOT NULL DEFAULT false,
     cost_guard_triggered BOOLEAN      NOT NULL DEFAULT false,
@@ -65,7 +67,7 @@ CREATE TABLE obs.llm_usage (
     CONSTRAINT chk_llm_usage_logical_model CHECK (
         logical_model IN ('CHAT', 'REASONER', 'EMBEDDING', 'RULE_TEMPLATE')
     ),
-    CONSTRAINT chk_llm_usage_call_mode CHECK (call_mode IN ('LIVE', 'RECORD', 'REPLAY')),
+    CONSTRAINT chk_llm_usage_call_mode CHECK (call_mode IN ('LIVE', 'RECORD', 'REPLAY', 'MOCK')),
     CONSTRAINT chk_llm_usage_feature CHECK (feature IN (
         'DECOMPOSE', 'DAILY_REPORT', 'RISK_ALERT', 'EFFICIENCY_REPORT', 'NLQ', 'EMBEDDING', 'EVAL'
     )),

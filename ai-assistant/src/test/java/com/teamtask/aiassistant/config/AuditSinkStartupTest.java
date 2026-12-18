@@ -110,6 +110,7 @@ class AuditSinkStartupTest {
                 "--spring.datasource.url=" + postgres.getJdbcUrl(),
                 "--spring.datasource.username=ai_rw",
                 "--spring.datasource.password=" + rwPassword,
+                "--spring.data.redis.password=" + (prod ? "audit-sink-redis-secret" : "local-demo-only"),
                 "--spring.flyway.user=" + postgres.getUsername(),
                 "--spring.flyway.password=" + postgres.getPassword(),
                 "--spring.flyway.placeholders.aiRwPassword=" + rwPassword,
