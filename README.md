@@ -7,7 +7,7 @@
 | 路径 | 内容 |
 |---|---|
 | `backend/` | Spring Boot 3 / Java 21 模块化单体。当前包含账号、组织、多租户和 JWT 底座 |
-| `ai-assistant/` | AI 助手服务（占位）。提示词放在 `src/main/resources/prompts/` |
+| `ai-assistant/` | AI 助手服务。拆解与日报草稿、草稿确认/撤销；提示词在 `src/main/resources/prompts/` |
 | `llm-gateway/` | LLM 网关（Java 21 / Spring Boot 3）。默认 Mock，见该目录 README |
 | `frontend/` | Vue 3 + TypeScript + Vite + Element Plus + Pinia + Vue Router + ECharts + vue-draggable-plus。登录与任务看板原型见 `frontend/README.md` |
 | `deploy/` | 演示用 Docker Compose。观测组件目录为 `deploy/observability/` |
