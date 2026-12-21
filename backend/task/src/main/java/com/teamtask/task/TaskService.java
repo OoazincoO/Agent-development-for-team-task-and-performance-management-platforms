@@ -559,7 +559,7 @@ public class TaskService {
         payload.put("approved_by", approvedBy);
         payload.put("resets_baseline", resets);
         outbox.append(new OutboxRecord(
-                actor.tenantId(), "task", task.id(), "task.due_changed", payload, traceparent()));
+                actor.tenantId(), "task", task.id(), "task.deadline_changed", payload, traceparent()));
     }
 
     private TaskRow requireVisible(TeamPrincipal actor, long taskId, String action) {
