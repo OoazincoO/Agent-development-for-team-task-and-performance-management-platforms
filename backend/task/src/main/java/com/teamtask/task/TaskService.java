@@ -73,7 +73,7 @@ public class TaskService {
                 status, assignee, priority, dueFrom, dueTo, overdue, blocked,
                 window.offset(), window.size());
         List<TaskRow> allVisible = tasks.listBoard(actor.tenantId(), actor.dataScope(), actor.userId(), deptIds);
-        List<TaskSummaryResponse> items = rows.stream().map(row -> toSummary(actor.tenantId(), row, allVisible)).toList();
+        List<TaskSummaryResponse> items = rows.stream().map(row -> toSummary(actor, row, allVisible)).toList();
         long total = tasks.countVisible(
                 actor.tenantId(), actor.dataScope(), actor.userId(), deptIds,
                 status, assignee, priority, dueFrom, dueTo, overdue, blocked);
@@ -95,7 +95,7 @@ public class TaskService {
         for (String status : BOARD_STATUSES) {
             List<TaskSummaryResponse> cards = visible.stream()
                     .filter(task -> status.equals(task.status()))
-                    .map(task -> toSummary(actor.tenantId(), task, visible))
+                    .map(task -> toSummary(actor, task, visible))
                     .toList();
             columns.add(new BoardColumnResponse(status, cards));
         }
@@ -106,7 +106,7 @@ public class TaskService {
     public TaskDetailResponse get(TeamPrincipal actor, long taskId) {
         TaskRow task = requireVisible(actor, taskId, "TASK_READ");
         requirePermission(actor, Permissions.TASK_READ, "TASK_READ", Long.toString(taskId));
-        return toDetail(actor.tenantId(), task);
+        return toDetail(actor, task);
     }
 
     @Transactional
@@ -174,7 +174,7 @@ public class TaskService {
                     actor.tenantId(), "task", taskId, "task.subtask.created_manually", sub, traceparent()));
         }
         audit.record(success(actor, "TASK_CREATE", taskId, Map.of("assignee_id", assigneeId)));
-        return toDetail(actor.tenantId(), tasks.find(actor.tenantId(), taskId).orElseThrow());
+        return toDetail(actor, tasks.find(actor.tenantId(), taskId).orElseThrow());
     }
 
     @Transactional
@@ -211,7 +211,7 @@ public class TaskService {
             tasks.replaceParticipants(actor.tenantId(), taskId, parseIds(request.participantIds()));
         }
         audit.record(success(actor, "TASK_UPDATE", taskId, Map.of()));
-        return toDetail(actor.tenantId(), tasks.find(actor.tenantId(), taskId).orElseThrow());
+        return toDetail(actor, tasks.find(actor.tenantId(), taskId).orElseThrow());
     }
 
     @Transactional
@@ -229,7 +229,7 @@ public class TaskService {
             throw ApiException.conflict(ErrorCode.CONFLICT, "任务已被他人更新，请刷新看板");
         }
         applyTransition(actor, locked, action, trim(request.reason()), trim(request.closeReason()));
-        return toDetail(actor.tenantId(), tasks.find(actor.tenantId(), taskId).orElseThrow());
+        return toDetail(actor, tasks.find(actor.tenantId(), taskId).orElseThrow());
     }
 
     @Transactional
@@ -250,8 +250,11 @@ public class TaskService {
         if (deps.isEmpty()) {
             throw ApiException.unprocessable("设置或取消阻塞必须填写依赖项");
         }
+        List<Long> deptIds = visibleDeptIds(actor);
         for (Long dep : deps) {
-            if (dep == taskId || tasks.find(actor.tenantId(), dep).isEmpty()) {
+            TaskRow dependency = dep == taskId ? null : tasks.find(actor.tenantId(), dep).orElse(null);
+            if (dependency == null
+                    || !tasks.visible(actor.tenantId(), actor.dataScope(), actor.userId(), deptIds, dependency)) {
                 throw ApiException.unprocessable("依赖项不合法");
             }
         }
@@ -277,7 +280,7 @@ public class TaskService {
         outbox.append(new OutboxRecord(
                 actor.tenantId(), "task", taskId, "task.blocked_changed", payload, traceparent()));
         audit.record(success(actor, blocked ? "TASK_BLOCK" : "TASK_UNBLOCK", taskId, Map.of("reason", request.reason().trim())));
-        return toDetail(actor.tenantId(), tasks.find(actor.tenantId(), taskId).orElseThrow());
+        return toDetail(actor, tasks.find(actor.tenantId(), taskId).orElseThrow());
     }
 
     @Transactional
@@ -585,23 +588,24 @@ public class TaskService {
         return depts.descendantIds(actor.tenantId(), actor.deptId());
     }
 
-    private TaskSummaryResponse toSummary(long tenantId, TaskRow task, List<TaskRow> pool) {
+    private TaskSummaryResponse toSummary(TeamPrincipal actor, TaskRow task, List<TaskRow> pool) {
         return new TaskSummaryResponse(
                 Long.toString(task.id()),
                 task.title(),
                 task.status(),
                 task.priority(),
-                new PersonView(Long.toString(task.assigneeId()), tasks.userName(tenantId, task.assigneeId())),
+                new PersonView(Long.toString(task.assigneeId()), tasks.userName(actor.tenantId(), task.assigneeId())),
                 task.dueDate().toString(),
                 task.blocked(),
                 task.version(),
                 task.parentId() == null ? null : Long.toString(task.parentId()),
-                childProgress(task, pool));
+                childProgress(actor, task, pool));
     }
 
-    private TaskDetailResponse toDetail(long tenantId, TaskRow task) {
-        List<TaskRow> children = tasks.children(tenantId, task.id());
-        TaskRow parent = task.parentId() == null ? null : tasks.find(tenantId, task.parentId()).orElse(null);
+    private TaskDetailResponse toDetail(TeamPrincipal actor, TaskRow task) {
+        long tenantId = actor.tenantId();
+        List<TaskRow> children = visibleChildren(actor, task.id());
+        TaskRow parent = visibleParent(actor, task);
         String lastReason = null;
         if (TaskStatus.IN_PROGRESS.name().equals(task.status())) {
             lastReason = tasks.lastReason(tenantId, task.id());
@@ -616,7 +620,7 @@ public class TaskService {
                 task.blocked(),
                 task.version(),
                 task.parentId() == null ? null : Long.toString(task.parentId()),
-                childProgress(task, children),
+                childProgress(actor, task, children),
                 task.description() == null ? "" : task.description(),
                 new PersonView(Long.toString(task.creatorId()), tasks.userName(tenantId, task.creatorId())),
                 tasks.deptName(tenantId, task.deptId()),
@@ -626,11 +630,33 @@ public class TaskService {
                 parent == null ? null : parent.title());
     }
 
-    private ChildProgressView childProgress(TaskRow task, List<TaskRow> pool) {
-        List<TaskRow> children = pool.stream().filter(item -> task.id() == (item.parentId() == null ? -1 : item.parentId())).toList();
-        if (children.isEmpty()) {
-            children = tasks.children(task.tenantId(), task.id());
+    private TaskRow visibleParent(TeamPrincipal actor, TaskRow task) {
+        if (task.parentId() == null) {
+            return null;
         }
+        TaskRow parent = tasks.find(actor.tenantId(), task.parentId()).orElse(null);
+        if (parent == null || !canSee(actor, parent)) {
+            return null;
+        }
+        return parent;
+    }
+
+    private List<TaskRow> visibleChildren(TeamPrincipal actor, long parentId) {
+        return tasks.children(actor.tenantId(), parentId).stream()
+                .filter(child -> canSee(actor, child))
+                .toList();
+    }
+
+    private boolean canSee(TeamPrincipal actor, TaskRow task) {
+        return tasks.visible(
+                actor.tenantId(), actor.dataScope(), actor.userId(), visibleDeptIds(actor), task);
+    }
+
+    private ChildProgressView childProgress(TeamPrincipal actor, TaskRow task, List<TaskRow> pool) {
+        List<TaskRow> children = pool.stream()
+                .filter(item -> task.id() == (item.parentId() == null ? -1 : item.parentId()))
+                .filter(item -> canSee(actor, item))
+                .toList();
         if (children.isEmpty()) {
             return null;
         }
