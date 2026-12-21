@@ -14,6 +14,8 @@ app:
   security:
     ip-max-attempts: 10000
     captcha-ip-max-per-minute: 10000
+  outbox:
+    poll-ms: 600000
 
 logging:
   level:
