@@ -10,17 +10,19 @@
 | `org` | 部门与闭包表 |
 | `user` | 用户、内置角色、数据范围过滤 |
 | `auth` | 登录、RS256 访问令牌、Redis 刷新令牌 |
-| `app` | 启动、Flyway、安全过滤器和审计 |
+| `task` | 任务、状态机、改期、阻塞 |
+| `report` | 日报、点评、退回 |
+| `app` | 启动、Flyway、安全过滤器、审计和 Outbox 中继 |
 
-不包含任务、日报、AI、委托令牌和 SSO。
+不包含 AI、委托令牌和 SSO。
 
 ## 本地启动
 
-在仓库根目录启动 Postgres 和 Redis。镜像是 `pgvector/pgvector:pg16`，迁移会执行 `CREATE EXTENSION vector`。
+在仓库根目录启动 Postgres、Redis 和 RabbitMQ。镜像是 `pgvector/pgvector:pg16`，迁移会执行 `CREATE EXTENSION vector`。
 
 ```bash
 cp .env.example .env
-docker compose --env-file .env -f deploy/docker-compose.yml up -d postgres redis
+docker compose --env-file .env -f deploy/docker-compose.yml up -d postgres redis rabbitmq
 ```
 
 然后启动后端。`local` profile 会在工作目录的 `.local/` 下生成 JWT 密钥和数据密钥，并写入一份本地引导账号。这些文件已在 `.gitignore` 中排除。
@@ -84,4 +86,4 @@ cd backend
 ./mvnw -B verify
 ```
 
-集成测试使用 Testcontainers 启动 `pgvector/pgvector:pg16` 和 Redis，不依赖本机 compose。
+集成测试使用 Testcontainers 启动 `pgvector/pgvector:pg16`、Redis 和 RabbitMQ，不依赖本机 compose。
