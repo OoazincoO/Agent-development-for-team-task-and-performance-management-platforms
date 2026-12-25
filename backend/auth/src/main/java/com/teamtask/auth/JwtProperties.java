@@ -13,6 +13,8 @@ public class JwtProperties {
     private String publicKeyPath = ".local/jwt-public.pem";
     private boolean generateIfMissing = false;
     private boolean inMemory = false;
+    private String delegationPrivateKeyPath = ".local/jwt-obo-private.pem";
+    private String delegationPublicKeyPath = ".local/jwt-obo-public.pem";
 
     public String getIssuer() {
         return issuer;
@@ -60,5 +62,21 @@ public class JwtProperties {
 
     public void setInMemory(boolean inMemory) {
         this.inMemory = inMemory;
+    }
+
+    public String getDelegationPrivateKeyPath() {
+        return delegationPrivateKeyPath;
+    }
+
+    public void setDelegationPrivateKeyPath(String delegationPrivateKeyPath) {
+        this.delegationPrivateKeyPath = delegationPrivateKeyPath;
+    }
+
+    public String getDelegationPublicKeyPath() {
+        return delegationPublicKeyPath;
+    }
+
+    public void setDelegationPublicKeyPath(String delegationPublicKeyPath) {
+        this.delegationPublicKeyPath = delegationPublicKeyPath;
     }
 }

@@ -37,25 +37,48 @@ public final class JwtKeyMaterial {
     }
 
     public static JwtKeyMaterial load(JwtProperties properties) {
-        if (properties.isInMemory()) {
+        return load(
+                properties.isInMemory(),
+                properties.isGenerateIfMissing(),
+                properties.getPrivateKeyPath(),
+                properties.getPublicKeyPath(),
+                "JWT");
+    }
+
+    public static JwtKeyMaterial loadDelegation(JwtProperties properties) {
+        return load(
+                properties.isInMemory(),
+                properties.isGenerateIfMissing(),
+                properties.getDelegationPrivateKeyPath(),
+                properties.getDelegationPublicKeyPath(),
+                "delegation JWT");
+    }
+
+    private static JwtKeyMaterial load(
+            boolean inMemory,
+            boolean generateIfMissing,
+            String privateKeyPath,
+            String publicKeyPath,
+            String label) {
+        if (inMemory) {
             return generate();
         }
-        Path privatePath = Path.of(properties.getPrivateKeyPath());
-        Path publicPath = Path.of(properties.getPublicKeyPath());
+        Path privatePath = Path.of(privateKeyPath);
+        Path publicPath = Path.of(publicKeyPath);
         try {
             if (Files.exists(privatePath) && Files.exists(publicPath)) {
                 return new JwtKeyMaterial(readPrivate(privatePath), readPublic(publicPath));
             }
-            if (!properties.isGenerateIfMissing()) {
-                throw new IllegalStateException("JWT key files are missing");
+            if (!generateIfMissing) {
+                throw new IllegalStateException(label + " key files are missing");
             }
             JwtKeyMaterial generated = generate();
             writePem(privatePath, "PRIVATE KEY", generated.privateKey.getEncoded());
             writePem(publicPath, "PUBLIC KEY", generated.publicKey.getEncoded());
-            log.info("generated local JWT key pair at {}", privatePath.toAbsolutePath().getParent());
+            log.info("generated local {} key pair at {}", label, privatePath.toAbsolutePath().getParent());
             return generated;
         } catch (java.io.IOException | GeneralSecurityException ex) {
-            throw new IllegalStateException("failed to load JWT keys", ex);
+            throw new IllegalStateException("failed to load " + label + " keys", ex);
         }
     }
 
