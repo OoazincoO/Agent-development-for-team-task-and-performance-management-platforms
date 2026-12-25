@@ -1,5 +1,8 @@
 package com.teamtask.auth;
 
+import com.fasterxml.jackson.core.JsonParser;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.teamtask.common.security.ActiveAccount;
 import com.teamtask.common.security.TeamPrincipal;
 import io.jsonwebtoken.Claims;
@@ -13,6 +16,9 @@ import java.util.Date;
 
 @Service
 public class JwtService {
+
+    private static final ObjectMapper JSON = new ObjectMapper()
+            .enable(JsonParser.Feature.STRICT_DUPLICATE_DETECTION);
 
     private final JwtProperties properties;
     private final JwtKeyMaterial keys;
@@ -55,6 +61,9 @@ public class JwtService {
         if (jti == null || jti.isBlank() || claims.getExpiration() == null) {
             throw new io.jsonwebtoken.JwtException("missing jti");
         }
+        if (claims.get("act") != null) {
+            throw new io.jsonwebtoken.JwtException("delegation token");
+        }
         return new AccessTokenClaims(
                 Long.parseLong(claims.getSubject()),
                 Long.parseLong(claims.get("tid", String.class)),
@@ -72,14 +81,39 @@ public class JwtService {
         }
         String segment = token.substring(0, dot);
         int pad = (4 - segment.length() % 4) % 4;
-        String json;
+        JsonNode header;
         try {
-            json = new String(Base64.getUrlDecoder().decode(segment + "=".repeat(pad)), StandardCharsets.UTF_8);
-        } catch (IllegalArgumentException ex) {
+            byte[] decoded = Base64.getUrlDecoder().decode(segment + "=".repeat(pad));
+            header = JSON.readTree(new String(decoded, StandardCharsets.UTF_8));
+        } catch (IllegalArgumentException | java.io.IOException ex) {
             throw new io.jsonwebtoken.JwtException("malformed token", ex);
         }
-        if (!json.matches("(?s).*\"alg\"\\s*:\\s*\"RS256\".*")) {
+        if (header == null || !header.isObject()) {
+            throw new io.jsonwebtoken.JwtException("malformed token");
+        }
+        JsonNode alg = header.get("alg");
+        if (alg == null || !alg.isTextual() || !"RS256".equals(alg.textValue())) {
             throw new io.jsonwebtoken.JwtException("unsupported alg");
+        }
+    }
+
+    static JsonNode peekPayload(String token) {
+        int dot = token == null ? -1 : token.indexOf('.');
+        int second = dot < 0 ? -1 : token.indexOf('.', dot + 1);
+        if (dot <= 0 || second < 0 || second == token.length() - 1) {
+            throw new io.jsonwebtoken.JwtException("malformed token");
+        }
+        String segment = token.substring(dot + 1, second);
+        int pad = (4 - segment.length() % 4) % 4;
+        try {
+            byte[] decoded = Base64.getUrlDecoder().decode(segment + "=".repeat(pad));
+            JsonNode payload = JSON.readTree(new String(decoded, StandardCharsets.UTF_8));
+            if (payload == null || !payload.isObject()) {
+                throw new io.jsonwebtoken.JwtException("malformed token");
+            }
+            return payload;
+        } catch (IllegalArgumentException | java.io.IOException ex) {
+            throw new io.jsonwebtoken.JwtException("malformed token", ex);
         }
     }
 }
