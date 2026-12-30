@@ -8,6 +8,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.env.Environment;
 import org.springframework.http.HttpMethod;
 import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
@@ -46,7 +47,8 @@ public class SecurityConfig {
                         .accessDeniedHandler((request, response, ex) ->
                                 errors.write(response, 403, ErrorCode.FORBIDDEN, "没有权限", List.of())))
                 .authorizeHttpRequests(auth -> {
-                    auth.requestMatchers(HttpMethod.POST, "/api/v1/auth/login", "/api/v1/auth/refresh", "/api/v1/auth/logout").permitAll();
+                    auth.requestMatchers(HttpMethod.POST, "/api/v1/auth/login", "/api/v1/auth/refresh", "/api/v1/auth/logout",
+                            "/api/v1/auth/token-exchange").permitAll();
                     auth.requestMatchers(HttpMethod.GET, "/api/v1/auth/captcha").permitAll();
                     auth.requestMatchers("/actuator/health", "/actuator/health/**").permitAll();
                     if (properties.getOpenapi().isPublic()) {
@@ -63,9 +65,9 @@ public class SecurityConfig {
     }
 
     @Bean
-    public CorsConfigurationSource corsConfigurationSource(AppProperties properties) {
+    public CorsConfigurationSource corsConfigurationSource(AppProperties properties, Environment environment) {
         CorsConfiguration configuration = new CorsConfiguration();
-        configuration.setAllowedOrigins(properties.getCors().origins());
+        configuration.setAllowedOrigins(CorsPolicy.allowedOrigins(environment, properties));
         configuration.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
         configuration.setAllowedHeaders(List.of(
                 "Authorization", "Content-Type", "Idempotency-Key", "X-CSRF-Token",
