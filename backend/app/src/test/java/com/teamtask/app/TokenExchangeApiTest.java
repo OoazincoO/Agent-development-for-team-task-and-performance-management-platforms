@@ -97,7 +97,8 @@ class TokenExchangeApiTest extends AbstractIntegrationTest {
                 .andExpect(jsonPath("$.expires_in").value(300));
 
         mockMvc.perform(get("/api/v1/auth/me").header("Authorization", "Bearer " + token))
-                .andExpect(status().isUnauthorized());
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("FORBIDDEN_SCOPE"));
 
         TenantContext.set(seed.tenantId);
         try {

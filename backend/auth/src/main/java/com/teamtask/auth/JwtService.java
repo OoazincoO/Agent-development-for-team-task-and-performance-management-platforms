@@ -97,7 +97,7 @@ public class JwtService {
         }
     }
 
-    static JsonNode peekPayload(String token) {
+    public static JsonNode peekPayload(String token) {
         int dot = token == null ? -1 : token.indexOf('.');
         int second = dot < 0 ? -1 : token.indexOf('.', dot + 1);
         if (dot <= 0 || second < 0 || second == token.length() - 1) {

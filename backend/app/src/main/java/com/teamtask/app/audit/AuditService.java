@@ -2,12 +2,15 @@ package com.teamtask.app.audit;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
+import com.teamtask.auth.TeamAuthentication;
 import com.teamtask.common.audit.AuditRecord;
 import com.teamtask.common.audit.AuditSink;
 import com.teamtask.common.id.SnowflakeIdGenerator;
 import com.teamtask.common.web.ClientRequest;
 import com.teamtask.common.web.TraceIds;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -50,13 +53,15 @@ public class AuditService implements AuditSink {
      */
     private void append(AuditRecord record) {
         ClientRequest.Info client = ClientRequest.get();
-        String traceId = TraceIds.current();
+        TeamAuthentication delegation = delegatedAuthentication();
+        String traceId = delegation != null && delegation.traceId() != null && !delegation.traceId().isBlank()
+                ? delegation.traceId() : TraceIds.current();
         String requestId = client == null || client.requestId() == null || client.requestId().isBlank()
                 ? traceId : client.requestId();
         jdbc.query(
                 """
                 SELECT id FROM audit.append_audit_log(
-                    ?, ?, ?, ?, ?, NULL, ?, ?, CAST(? AS jsonb), CAST(? AS inet), ?, ?, ?, ?, ?
+                    ?, ?, ?, ?, ?, ?, ?, ?, CAST(? AS jsonb), CAST(? AS inet), ?, ?, ?, ?, ?
                 )
                 """,
                 rs -> null,
@@ -65,9 +70,10 @@ public class AuditService implements AuditSink {
                 record.action(),
                 record.result(),
                 record.actorUserId(),
+                actingAgent(delegation),
                 record.resourceType(),
                 record.resourceId(),
-                detailJson(record.detail()),
+                detailJson(record.detail(), delegation),
                 client == null ? null : inetOrNull(client.ip()),
                 empty(traceId),
                 requestId,
@@ -76,7 +82,7 @@ public class AuditService implements AuditSink {
                 client == null ? null : client.userAgent());
     }
 
-    private String detailJson(Map<String, Object> detail) {
+    private String detailJson(Map<String, Object> detail, TeamAuthentication delegation) {
         Map<String, Object> safe = new LinkedHashMap<>();
         if (detail != null) {
             detail.forEach((key, value) -> {
@@ -85,6 +91,12 @@ public class AuditService implements AuditSink {
                 }
                 safe.put(key, value);
             });
+        }
+        if (delegation != null) {
+            safe.put("act", delegation.actor());
+            safe.put("trace_id", delegation.traceId());
+            safe.put("scope", String.join(" ", delegation.scopes()));
+            safe.put("jti", delegation.jti());
         }
         try {
             return json.writeValueAsString(safe);
@@ -102,5 +114,17 @@ public class AuditService implements AuditSink {
 
     private static String empty(String value) {
         return value == null ? "" : value;
+    }
+
+    private static String actingAgent(TeamAuthentication delegation) {
+        return delegation == null ? null : delegation.actor();
+    }
+
+    private static TeamAuthentication delegatedAuthentication() {
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+        if (authentication instanceof TeamAuthentication team && team.delegated()) {
+            return team;
+        }
+        return null;
     }
 }
