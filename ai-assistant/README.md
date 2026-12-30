@@ -4,6 +4,8 @@ AI 助手服务的第一版骨架，覆盖 12 月 14 日原型里的任务拆解
 
 Spring Boot 3、Java 21、Maven。模型调用和业务写入都走接口：`mock`（默认，进程内）或 `http`（打到 llm-gateway / backend，测试里用 WireMock）。本服务不持有模型 API Key，也不连接业务库。
 
+`http` 模式按 `docs/application/ai-assistant-接口契约-v1.md` 调用业务接口，并用 `POST /api/v1/auth/token-exchange` 换委托令牌。尚未合入的 4 个接口仍按契约路径调用：`GET /api/v1/me/day-activity`、`POST /api/v1/tasks/{parentId}/subtasks:batch`、`PUT /api/v1/reports/{date}/draft`、`POST /api/v1/tasks:batch-close`。接口缺失时返回明确失败，不伪造成功。
+
 ## 已经接通的接口
 
 前缀 `/api/ai/v1`：
@@ -51,5 +53,19 @@ curl -N -H "Authorization: Bearer $(python3 ai-assistant/scripts/dev-token.py)" 
 ```
 
 `local` 配置下可以用请求头 `X-Mock-Scenario` 看修复、超时和降级：`schema-repairing`、`repair-exhausted`、`idle-timeout`、`total-timeout`、`degrade-quota`、`no-activity`。`http` 模式会忽略这个头。
+
+与真实后端联调时打开 `http` profile，并配置后端公钥，这样前端登录拿到的 RS256 访问令牌也能通过本服务校验：
+
+```bash
+cd ai-assistant
+SPRING_PROFILES_ACTIVE=local,http \
+AI_TOKEN_EXCHANGE_URL=http://localhost:8080/api/v1/auth/token-exchange \
+JWT_PUBLIC_KEY_PATH=../backend/app/.local/jwt-public.pem \
+LLM_GATEWAY_BASE_URL=http://localhost:8081 \
+BUSINESS_API_BASE_URL=http://localhost:8080 \
+./mvnw spring-boot:run
+```
+
+`AI_BUSINESS_MODE=http` 时必须提供 `AI_TOKEN_EXCHANGE_URL`，否则拒绝启动。
 
 契约说明在 `docs/application/ai-assistant-接口契约-v1.md`。

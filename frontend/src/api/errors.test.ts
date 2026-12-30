@@ -10,6 +10,13 @@ describe('formatApiError', () => {
     expect(error.details).toEqual([{ field: 'captchaRequired', message: 'true' }]);
     expect(formatApiError(error, '失败')).toBe('参数校验失败（追踪号 trace-9）');
   });
+
+  it('adds a status hint for conflict and permission errors', () => {
+    const error = new ApiError('任务已被他人更新，请刷新看板', 409, 'CONFLICT', 'trace-409');
+    expect(formatApiError(error, '失败')).toBe(
+      '数据已被更新或状态冲突：任务已被他人更新，请刷新看板（追踪号 trace-409）',
+    );
+  });
 });
 
 describe('requestCredentials', () => {

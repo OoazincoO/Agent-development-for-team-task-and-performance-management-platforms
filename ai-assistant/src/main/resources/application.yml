@@ -62,7 +62,9 @@ ai:
     base-url: ${LLM_GATEWAY_BASE_URL:http://localhost:8090}
   business:
     mode: ${AI_BUSINESS_MODE:mock}
-    base-url: ${BUSINESS_API_BASE_URL:http://localhost:8081}
+    base-url: ${BUSINESS_API_BASE_URL:http://localhost:8080}
+  cors:
+    allowed-origins: ${AI_CORS_ALLOWED_ORIGINS:http://localhost:5173}
   obo:
     token-exchange-url: ${AI_TOKEN_EXCHANGE_URL:}
   job:

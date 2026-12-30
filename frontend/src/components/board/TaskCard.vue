@@ -3,11 +3,13 @@ import { computed } from 'vue';
 import type { TaskSummary } from '@/api/types';
 import { PRIORITY_LABEL, STATUS_LABEL, priorityTagType } from '@/constants/task';
 import { dueLabel, dueTone } from '@/utils/dueDate';
+import { childProgressLabel } from '@/utils/progress';
 
 const props = defineProps<{ task: TaskSummary }>();
 const emit = defineEmits<{ open: [] }>();
 const tone = computed(() => dueTone(props.task.dueDate, props.task.status));
 const dueText = computed(() => dueLabel(props.task.dueDate, tone.value));
+const progressText = computed(() => childProgressLabel(props.task.childProgress));
 </script>
 
 <template>
@@ -31,9 +33,7 @@ const dueText = computed(() => dueLabel(props.task.dueDate, tone.value));
       <span>负责人 {{ task.assignee.name }}</span>
       <span :class="['due', tone]">{{ dueText }}</span>
     </p>
-    <p v-if="task.childProgress" class="task-card-sub">
-      子任务 {{ task.childProgress.done }}/{{ task.childProgress.total }}
-    </p>
+    <p v-if="progressText" class="task-card-sub">{{ progressText }}</p>
     <span class="sr-only">当前状态 {{ STATUS_LABEL[task.status] }}</span>
   </article>
 </template>

@@ -48,21 +48,44 @@ public class HttpBusinessClient implements BusinessReadClient, BusinessWriteClie
 
     @Override
     public JsonNode getTask(DelegationToken token, long taskId, String scenario) {
-        return send(token, "GET", "/api/v1/tasks/" + taskId, null, null);
+        return send(token, "GET", "/api/v1/tasks/" + taskId, null, null, false);
     }
 
     @Override
     public JsonNode searchTasks(DelegationToken token, JsonNode args, String scenario) {
-        StringBuilder path = new StringBuilder("/api/v1/tasks");
-        if (args != null && args.has("status")) {
-            path.append("?status=").append(args.path("status").asText());
+        StringBuilder path = new StringBuilder("/api/v1/tasks?page=1&size=50");
+        if (args != null && args.has("status") && !args.path("status").asText("").isBlank()) {
+            path.append("&status=").append(args.path("status").asText());
         }
-        return send(token, "GET", path.toString(), null, null);
+        JsonNode body = send(token, "GET", path.toString(), null, null, false);
+        if (body == null) {
+            ObjectNode empty = mapper.createObjectNode();
+            empty.putArray("items");
+            empty.put("total", 0);
+            return empty;
+        }
+        if (body.isArray()) {
+            ObjectNode wrapped = mapper.createObjectNode();
+            wrapped.set("items", body);
+            wrapped.put("total", body.size());
+            return wrapped;
+        }
+        if (!body.has("items")) {
+            ObjectNode wrapped = mapper.createObjectNode();
+            wrapped.putArray("items");
+            wrapped.put("total", 0);
+            return wrapped;
+        }
+        return body;
     }
 
     @Override
     public JsonNode dayActivity(DelegationToken token, LocalDate date, String scenario) {
-        return send(token, "GET", "/api/v1/me/day-activity?date=" + date, null, null);
+        JsonNode body = send(token, "GET", "/api/v1/me/day-activity?date=" + date, null, null, false);
+        if (body == null) {
+            throw new AiException(AiErrorCode.UPSTREAM_UNAVAILABLE, "当日活动接口尚未就绪或当前用户不可见");
+        }
+        return body;
     }
 
     @Override
@@ -95,12 +118,13 @@ public class HttpBusinessClient implements BusinessReadClient, BusinessWriteClie
         return commit(token, "POST", "/api/v1/tasks:batch-close", body, idempotencyKey, traceId);
     }
 
-    private JsonNode send(DelegationToken token, String method, String path, String json, String idempotencyKey) {
+    private JsonNode send(DelegationToken token, String method, String path, String json, String idempotencyKey, boolean write) {
         try {
             HttpRequest.Builder builder = HttpRequest.newBuilder()
                     .uri(URI.create(trim(properties.getBusiness().getBaseUrl()) + path))
                     .timeout(properties.getTimeout().getTool())
                     .header("Authorization", "Bearer " + token.raw())
+                    .header("Accept", "application/json")
                     .header("X-Trace-Id", token.traceId());
             if (json == null) {
                 builder.method(method, HttpRequest.BodyPublishers.noBody());
@@ -125,19 +149,31 @@ public class HttpBusinessClient implements BusinessReadClient, BusinessWriteClie
                     throw new IllegalStateException(ex);
                 }
             });
+            JsonNode payload = parse(response.body());
             if (response.statusCode() == 404) {
+                if (write) {
+                    throw new AiException(AiErrorCode.COMMIT_FAILED, messageOf(payload, "业务接口不存在或当前用户不可见"));
+                }
                 return null;
             }
             if (response.statusCode() == 403) {
-                throw new AiException(AiErrorCode.FORBIDDEN_SCOPE, "你没有查看该范围数据的权限");
+                String code = payload.path("code").asText("");
+                if ("PERSONAL_ACCESS_REQUIRED".equals(code)) {
+                    throw new AiException(AiErrorCode.PERSONAL_ACCESS_REQUIRED, messageOf(payload, "查看个人明细需要先提交查看申请"));
+                }
+                throw new AiException(AiErrorCode.FORBIDDEN_SCOPE, messageOf(payload, "你没有查看该范围数据的权限"));
+            }
+            if (response.statusCode() == 401) {
+                throw new AiException(AiErrorCode.UNAUTHORIZED, messageOf(payload, "委托令牌无效"));
             }
             if (response.statusCode() >= 400) {
-                throw new AiException(AiErrorCode.UPSTREAM_UNAVAILABLE, "业务服务暂时不可用");
+                throw new AiException(write ? AiErrorCode.COMMIT_FAILED : AiErrorCode.UPSTREAM_UNAVAILABLE,
+                        messageOf(payload, write ? "业务系统拒绝了这次写入" : "业务服务暂时不可用"));
             }
-            if (response.body() == null || response.body().isBlank()) {
+            if (payload == null || payload.isMissingNode() || payload.isNull()) {
                 return mapper.createObjectNode();
             }
-            return mapper.readTree(response.body());
+            return payload;
         } catch (AiException ex) {
             throw ex;
         } catch (CallNotPermittedException ex) {
@@ -149,19 +185,41 @@ public class HttpBusinessClient implements BusinessReadClient, BusinessWriteClie
 
     private CommitResult commit(DelegationToken token, String method, String path, JsonNode body, String idempotencyKey, String traceId) {
         try {
-            JsonNode node = send(token, method, path, mapper.writeValueAsString(body), idempotencyKey);
+            JsonNode node = send(token, method, path, mapper.writeValueAsString(body), idempotencyKey, true);
             if (node == null) {
                 return new CommitResult(false, List.of(), "业务服务拒绝了这次写入");
             }
             List<Long> ids = new ArrayList<>();
-            node.path("ids").forEach(item -> ids.add(item.asLong()));
+            if (node.path("ids").isArray()) {
+                node.path("ids").forEach(item -> ids.add(item.asLong()));
+            } else if (node.hasNonNull("id")) {
+                ids.add(node.get("id").asLong());
+            }
             boolean ok = !node.has("ok") || node.path("ok").asBoolean(true);
-            return new CommitResult(ok && !ids.isEmpty() || ok, ids, node.path("message").asText(null));
+            return new CommitResult(ok, ids, node.path("message").asText(null));
         } catch (AiException ex) {
             return new CommitResult(false, List.of(), ex.getMessage());
         } catch (Exception ex) {
             return new CommitResult(false, List.of(), "业务服务暂时不可用");
         }
+    }
+
+    private JsonNode parse(String body) {
+        if (body == null || body.isBlank()) {
+            return mapper.createObjectNode();
+        }
+        try {
+            return mapper.readTree(body);
+        } catch (Exception ex) {
+            return mapper.createObjectNode();
+        }
+    }
+
+    private static String messageOf(JsonNode payload, String fallback) {
+        if (payload != null && payload.hasNonNull("message") && !payload.get("message").asText("").isBlank()) {
+            return payload.get("message").asText();
+        }
+        return fallback;
     }
 
     private static String trim(String url) {

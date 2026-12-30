@@ -25,6 +25,18 @@ const router = createRouter({
           component: () => import('@/views/BoardView.vue'),
           meta: { title: '任务看板' },
         },
+        {
+          path: 'reports',
+          name: 'reports',
+          component: () => import('@/views/ReportsView.vue'),
+          meta: { title: '日报' },
+        },
+        {
+          path: 'settings/models',
+          name: 'model-settings',
+          component: () => import('@/views/ModelSettingsView.vue'),
+          meta: { title: '模型配置', platformAdmin: true },
+        },
       ],
     },
     { path: '/:pathMatch(.*)*', redirect: '/board' },
@@ -42,6 +54,7 @@ router.beforeEach(async (to) => {
     return true;
   }
   if (!auth.accessToken) return { path: '/login', query: { redirect: to.fullPath } };
+  if (to.meta.platformAdmin && !auth.user?.platformAdmin) return '/board';
   return true;
 });
 
