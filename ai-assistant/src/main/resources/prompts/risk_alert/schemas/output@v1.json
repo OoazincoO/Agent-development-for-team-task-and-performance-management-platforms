@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["items"],
+  "properties": {
+    "items": {
+      "type": "array",
+      "maxItems": 20,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["taskRef", "level", "reason", "actions", "refs"],
+        "properties": {
+          "taskRef": {"type": "string", "pattern": "^T-[0-9]+$"},
+          "level": {"enum": ["HIGH", "MEDIUM", "LOW"]},
+          "reason": {"type": "string", "maxLength": 120},
+          "actions": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 2,
+            "uniqueItems": true,
+            "items": {"enum": ["SPLIT", "RESCHEDULE", "REASSIGN", "REINFORCE", "UNBLOCK", "WATCH"]}
+          },
+          "refs": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 8,
+            "items": {"type": "string", "pattern": "^F[0-9]+$"}
+          }
+        }
+      }
+    }
+  }
+}

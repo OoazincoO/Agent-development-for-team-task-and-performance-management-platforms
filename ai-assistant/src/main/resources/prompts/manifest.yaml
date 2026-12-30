@@ -1,13 +1,25 @@
-# 版本索引。#10 合入后会替换本文件并补齐其余功能的正文。
-# fewshot.jsonl 在合入前可以缺省，拆解和日报回退到 fewshot.md。
+# Prompt 版本索引。version_id 写入 X-Prompt-Version。
+# 逻辑模型只允许 chat / reasoner，不写具体上游型号。
+# Java PromptCatalog 优先读 fewshot.jsonl。拆解和日报在 jsonl 缺失时才回退 fewshot_text（fewshot.md）。
 assembly_order: [system, tools, fewshot, runtime, data, closing]
+logical_models:
+  chat: 对话模型
+  reasoner: 推理模型
 common:
   - version_id: _common.rules@v1
     path: _common/rules@v1.md
+  - version_id: _common.data_block@v1
+    path: _common/data_block@v1.md
 prompts:
   - version_id: decompose.system@v1
     short_id: decompose.v1
     feature: DECOMPOSE
+    gateway_feature: DECOMPOSE
+    tier: chat
+    temperature: 0.3
+    max_tokens: 2000
+    lite_applies: false
+    schema_id: decompose/output@v1
     schema: decompose/schemas/output@v1.json
     dir: decompose/v1
     system: decompose/v1/system.md
@@ -15,9 +27,16 @@ prompts:
     fewshot: decompose/v1/fewshot.jsonl
     fewshot_lite: decompose/v1/fewshot.lite.jsonl
     fewshot_text: decompose/v1/fewshot.md
+    fallback: decompose/v1/fallback.tmpl
   - version_id: daily_report.system@v1
     short_id: daily_report.v1
     feature: DAILY_REPORT
+    gateway_feature: DAILY_REPORT
+    tier: chat
+    temperature: 0.2
+    max_tokens: 1000
+    lite_applies: false
+    schema_id: daily_report/output@v1
     schema: daily_report/schemas/output@v1.json
     dir: daily_report/v1
     system: daily_report/v1/system.md
@@ -25,3 +44,90 @@ prompts:
     fewshot: daily_report/v1/fewshot.jsonl
     fewshot_lite: daily_report/v1/fewshot.lite.jsonl
     fewshot_text: daily_report/v1/fewshot.md
+    fallback: daily_report/v1/fallback.tmpl
+  - version_id: risk_alert.system@v1
+    short_id: risk_alert.v1
+    feature: RISK_ALERT
+    gateway_feature: RISK_ALERT
+    tier: chat
+    temperature: 0
+    max_tokens: 2000
+    lite_applies: false
+    schema_id: risk_alert/output@v1
+    schema: risk_alert/schemas/output@v1.json
+    dir: risk_alert/v1
+    system: risk_alert/v1/system.md
+    user: risk_alert/v1/user.tmpl
+    fewshot: risk_alert/v1/fewshot.jsonl
+    fewshot_lite: risk_alert/v1/fewshot.lite.jsonl
+    fallback: risk_alert/v1/fallback.tmpl
+  - version_id: efficiency_report.system@v1
+    short_id: efficiency_report.v1
+    feature: EFFICIENCY_REPORT
+    gateway_feature: EFFICIENCY_REPORT
+    tier: reasoner
+    lite_tier: chat
+    temperature: 0
+    max_tokens: 4000
+    lite_applies: true
+    schema_id: efficiency_report/output@v1
+    schema: efficiency_report/schemas/output@v1.json
+    dir: efficiency_report/v1
+    system: efficiency_report/v1/system.md
+    user: efficiency_report/v1/user.tmpl
+    fewshot: efficiency_report/v1/fewshot.jsonl
+    fewshot_lite: efficiency_report/v1/fewshot.lite.jsonl
+    fallback: efficiency_report/v1/fallback.tmpl
+  - version_id: nlq.planner@v1
+    short_id: nlq.v1
+    feature: NLQ
+    gateway_feature: NLQ
+    stage: planner
+    tier: chat
+    temperature: 0
+    max_tokens: 800
+    lite_max_tokens: 400
+    lite_applies: true
+    schema_id: nlq/answer@v1
+    schema: nlq/schemas/answer@v1.json
+    dir: nlq/v1
+    system: nlq/v1/planner.system.md
+    user: nlq/v1/planner.user.tmpl
+    tools: nlq/v1/tools.json
+    fewshot: nlq/v1/fewshot.jsonl
+    fewshot_lite: nlq/v1/fewshot.lite.jsonl
+    fallback: nlq/v1/fallback.tmpl
+  - version_id: nlq.answer@v1
+    short_id: nlq.v1
+    feature: NLQ
+    gateway_feature: NLQ
+    stage: answer
+    tier: chat
+    temperature: 0
+    max_tokens: 800
+    lite_max_tokens: 400
+    lite_applies: true
+    schema_id: nlq/answer@v1
+    schema: nlq/schemas/answer@v1.json
+    dir: nlq/v1
+    system: nlq/v1/answer.system.md
+    user: nlq/v1/answer.user.tmpl
+    fewshot: nlq/v1/answer.fewshot.jsonl
+    fewshot_lite: nlq/v1/answer.fewshot.lite.jsonl
+    fallback: nlq/v1/fallback.tmpl
+  - version_id: judge.system@v1
+    short_id: judge.v1
+    feature: JUDGE
+    gateway_feature: EVAL
+    tier: reasoner
+    temperature: 0
+    max_tokens: 300
+    lite_applies: false
+    schema_id: judge/output@v1
+    schema: judge/schemas/output@v1.json
+    dir: judge/v1
+    system: judge/v1/system.md
+    user: judge/v1/user.tmpl
+    fewshot: judge/v1/fewshot.jsonl
+    fewshot_lite: judge/v1/fewshot.lite.jsonl
+    rubric_dir: eval/rubrics
