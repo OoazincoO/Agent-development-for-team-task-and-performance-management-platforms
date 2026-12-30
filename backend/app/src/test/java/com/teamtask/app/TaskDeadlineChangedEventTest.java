@@ -8,8 +8,6 @@ import com.teamtask.user.AccountProvisioner;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
-import org.springframework.amqp.core.Message;
-import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -17,7 +15,6 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.transaction.support.TransactionTemplate;
 
-import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.PreparedStatement;
@@ -37,8 +34,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 /**
  * 改期事件必须能按 V202 的 {@code obs.biz_event.event_type} CHECK 落库。
- * #17 的中继只把 Outbox 投到 RabbitMQ，不会写入 {@code obs.biz_event}；
- * 本测试走任务 API → Outbox → 中继，再按统计消费端的写法把同一条事件插入真实约束下的表。
+ * 本测试走任务 API → Outbox → 中继 → 消费端，确认 {@code task.deadline_changed} 写入真实约束下的表。
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class TaskDeadlineChangedEventTest extends AbstractIntegrationTest {
@@ -55,8 +51,6 @@ class TaskDeadlineChangedEventTest extends AbstractIntegrationTest {
     private TransactionTemplate transactionTemplate;
     @Autowired
     private OutboxRelay relay;
-    @Autowired
-    private RabbitTemplate rabbit;
 
     private DirectorySeed seed;
 
@@ -105,26 +99,7 @@ class TaskDeadlineChangedEventTest extends AbstractIntegrationTest {
 
         int published = relay.publishPending();
         assertThat(published).isGreaterThan(0);
-        Message relayed = receiveDeadlineChanged();
-        assertThat(relayed).isNotNull();
-        assertThat(relayed.getMessageProperties().getReceivedRoutingKey()).isEqualTo("task.deadline_changed");
-        JsonNode relayedPayload = objectMapper.readTree(new String(relayed.getBody(), StandardCharsets.UTF_8));
-        assertThat(relayedPayload.get("old_due_date").asText()).isEqualTo(oldDue.toString());
-        assertThat(relayedPayload.get("new_due_date").asText()).isEqualTo(newDue.toString());
-        assertThat(relayedPayload.get("reason_type").asText()).isEqualTo("DELAY");
-        assertThat(relayedPayload.get("changed_by").asLong()).isEqualTo(seed.leaderId);
-        assertThat(relayedPayload.get("approved_by").asLong()).isEqualTo(seed.leaderId);
-        assertThat(relayedPayload.get("resets_baseline").asBoolean()).isFalse();
-
-        insertBizEvent(
-                seed.tenantId,
-                produced.id(),
-                produced.eventType(),
-                produced.createdAt(),
-                seed.leaderId,
-                seed.engineeringDeptId,
-                Long.parseLong(taskId),
-                produced.payload());
+        waitForBizEvent(seed.tenantId, produced.id());
 
         try (Connection connection = migratorConnection();
              PreparedStatement query = connection.prepareStatement(
@@ -230,18 +205,23 @@ class TaskDeadlineChangedEventTest extends AbstractIntegrationTest {
         }
     }
 
-    private Message receiveDeadlineChanged() {
-        long deadline = System.currentTimeMillis() + 5000;
+    private void waitForBizEvent(long tenantId, long eventId) throws Exception {
+        long deadline = System.currentTimeMillis() + 10_000;
         while (System.currentTimeMillis() < deadline) {
-            Message message = rabbit.receive("metrics.events", 500);
-            if (message == null) {
-                continue;
+            try (Connection connection = migratorConnection();
+                 PreparedStatement query = connection.prepareStatement(
+                         "SELECT 1 FROM obs.biz_event WHERE tenant_id = ? AND event_id = ?")) {
+                query.setLong(1, tenantId);
+                query.setLong(2, eventId);
+                try (ResultSet rs = query.executeQuery()) {
+                    if (rs.next()) {
+                        return;
+                    }
+                }
             }
-            if ("task.deadline_changed".equals(message.getMessageProperties().getReceivedRoutingKey())) {
-                return message;
-            }
+            Thread.sleep(200);
         }
-        return null;
+        throw new AssertionError("obs.biz_event 未写入 event_id=" + eventId);
     }
 
     private void insertBizEvent(

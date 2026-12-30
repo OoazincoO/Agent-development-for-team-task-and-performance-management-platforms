@@ -38,6 +38,7 @@ public class InfrastructureConfig {
                 .locations("classpath:db/migration")
                 .load();
         flyway.migrate();
+        new ObsAccessProvisioner().grant(migrator);
         return flyway;
     }
 

@@ -23,6 +23,13 @@ spring:
     username: ${RABBITMQ_USER:teamtask}
     password: ${RABBITMQ_PASSWORD:local-demo-only}
     virtual-host: ${RABBITMQ_VHOST:/}
+    listener:
+      simple:
+        default-requeue-rejected: false
+        retry:
+          enabled: true
+          max-attempts: 3
+          initial-interval: 500ms
   mvc:
     problemdetails:
       enabled: false

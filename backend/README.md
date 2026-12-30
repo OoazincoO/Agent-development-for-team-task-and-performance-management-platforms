@@ -12,7 +12,8 @@
 | `auth` | 登录、RS256 访问令牌、Redis 刷新令牌 |
 | `task` | 任务、状态机、改期、阻塞 |
 | `report` | 日报、点评、退回 |
-| `app` | 启动、Flyway、安全过滤器、审计和 Outbox 中继 |
+| `stats` | 团队效能与 AI 运行观测统计接口 |
+| `app` | 启动、Flyway、安全过滤器、审计、Outbox 中继和 `obs.biz_event` 消费 |
 
 包含 RFC 8693 风格的委托令牌交换。不包含 SSO。
 
