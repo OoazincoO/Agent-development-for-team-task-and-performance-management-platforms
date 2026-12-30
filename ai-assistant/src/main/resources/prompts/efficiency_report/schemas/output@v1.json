@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["sections", "suggestions", "usedRefs"],
+  "properties": {
+    "sections": {
+      "type": "array",
+      "minItems": 5,
+      "maxItems": 5,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["key", "markdown"],
+        "properties": {
+          "key": {"enum": ["overview", "metrics", "risks", "workload", "suggestions"]},
+          "markdown": {"type": "string", "maxLength": 1500}
+        }
+      }
+    },
+    "suggestions": {
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 4,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["text", "refs"],
+        "properties": {
+          "text": {"type": "string", "maxLength": 200},
+          "refs": {
+            "type": "array",
+            "minItems": 1,
+            "items": {"type": "string", "pattern": "^R[0-9]+$"}
+          }
+        }
+      }
+    },
+    "usedRefs": {
+      "type": "array",
+      "items": {"type": "string", "pattern": "^R[0-9]+$"}
+    }
+  }
+}

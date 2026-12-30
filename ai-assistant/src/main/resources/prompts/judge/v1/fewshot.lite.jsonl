@@ -1,0 +1,1 @@
+{"id":"judge-fs-decompose","feature":"DECOMPOSE","output":{"scores":{"completeness":4,"actionability":4,"granularity":4,"estimate":3,"reference_use":4},"reasonCodes":["ESTIMATE_UNREASONABLE"]}}

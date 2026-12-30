@@ -1,0 +1,5 @@
+{"id":"judge-fs-decompose","feature":"DECOMPOSE","output":{"scores":{"completeness":4,"actionability":4,"granularity":4,"estimate":3,"reference_use":4},"reasonCodes":["ESTIMATE_UNREASONABLE"]}}
+{"id":"judge-fs-daily","feature":"DAILY_REPORT","output":{"scores":{"accuracy":4,"conciseness":4,"plan":3},"reasonCodes":["PLAN_UNREASONABLE"]}}
+{"id":"judge-fs-risk","feature":"RISK_ALERT","output":{"scores":{"clarity":4,"actionability":3},"reasonCodes":["ACTION_NOT_ACTIONABLE"]}}
+{"id":"judge-fs-report","feature":"EFFICIENCY_REPORT","output":{"scores":{"grounded":4,"cautious_attribution":4,"actionable_advice":3},"reasonCodes":["ADVICE_NOT_ACTIONABLE"]}}
+{"id":"judge-fs-nlq","feature":"NLQ","output":{"scores":{"directness":4,"link":3},"reasonCodes":["MISSING_LINK"]}}
