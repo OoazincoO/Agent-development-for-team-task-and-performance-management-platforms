@@ -55,6 +55,8 @@ app:
     access-token-ttl: 15m
     private-key-path: ${JWT_PRIVATE_KEY_PATH:.local/jwt-private.pem}
     public-key-path: ${JWT_PUBLIC_KEY_PATH:.local/jwt-public.pem}
+    delegation-private-key-path: ${JWT_OBO_PRIVATE_KEY_PATH:.local/jwt-obo-private.pem}
+    delegation-public-key-path: ${JWT_OBO_PUBLIC_KEY_PATH:.local/jwt-obo-public.pem}
     generate-if-missing: false
     in-memory: false
   refresh:

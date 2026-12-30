@@ -5,7 +5,6 @@ import org.junit.jupiter.api.Test;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.utility.DockerImageName;
 
-import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.ResultSet;
@@ -40,34 +39,18 @@ class FlywayUpgradeTest {
                     .load()
                     .migrate();
             if (applyV207) {
-                try (Connection connection = DriverManager.getConnection(
-                        postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword());
-                     Statement statement = connection.createStatement()) {
-                    String v207 = new String(
-                            FlywayUpgradeTest.class.getResourceAsStream("/upgrade/V207__gateway_role_and_ai_rw_obs_grants.sql")
-                                    .readAllBytes(),
-                            StandardCharsets.UTF_8);
-                    statement.execute(v207);
-                    statement.execute(
-                            """
-                            INSERT INTO flyway_schema_history (
-                                installed_rank, version, description, type, script, checksum, installed_by, execution_time, success
-                            ) VALUES (
-                                (SELECT COALESCE(MAX(installed_rank), 0) + 1 FROM flyway_schema_history),
-                                '207', 'gateway role and ai rw obs grants', 'SQL',
-                                'V207__gateway_role_and_ai_rw_obs_grants.sql', 0, 'upgrade-test', 1, true
-                            )
-                            """);
-                }
+                Flyway.configure()
+                        .dataSource(postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword())
+                        .locations("classpath:db/migration")
+                        .target("207")
+                        .load()
+                        .migrate();
             }
-            var configure = Flyway.configure()
+            Flyway.configure()
                     .dataSource(postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword())
-                    .locations("classpath:db/migration");
-            if (applyV207) {
-                // 本分支不含 PR #16 的 V207 文件。库里已有该版本时，忽略“本地缺失”才能继续执行 V208。
-                configure.ignoreMigrationPatterns("*:missing");
-            }
-            configure.load().migrate();
+                    .locations("classpath:db/migration")
+                    .load()
+                    .migrate();
             try (Connection connection = DriverManager.getConnection(
                     postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword());
                  Statement statement = connection.createStatement();

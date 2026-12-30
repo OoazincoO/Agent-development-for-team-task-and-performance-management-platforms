@@ -17,6 +17,7 @@ public final class ErrorCode {
     public static final String REFRESH_REUSED = "REFRESH_REUSED";
     public static final String CSRF_REJECTED = "CSRF_REJECTED";
     public static final String FORBIDDEN = "FORBIDDEN";
+    public static final String FORBIDDEN_SCOPE = "FORBIDDEN_SCOPE";
     public static final String NOT_FOUND = "NOT_FOUND";
     public static final String CONFLICT = "CONFLICT";
     public static final String BUSINESS_RULE = "BUSINESS_RULE";

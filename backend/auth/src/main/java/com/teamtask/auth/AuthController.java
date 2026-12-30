@@ -29,6 +29,7 @@ public class AuthController {
     private final CaptchaService captcha;
     private final RefreshTokenService sessions;
     private final AuthCookies cookies;
+    private final TokenExchangeService tokenExchange;
     private final com.teamtask.common.audit.AuditSink audit;
 
     public AuthController(
@@ -36,11 +37,13 @@ public class AuthController {
             CaptchaService captcha,
             RefreshTokenService sessions,
             AuthCookies cookies,
+            TokenExchangeService tokenExchange,
             com.teamtask.common.audit.AuditSink audit) {
         this.logins = logins;
         this.captcha = captcha;
         this.sessions = sessions;
         this.cookies = cookies;
+        this.tokenExchange = tokenExchange;
         this.audit = audit;
     }
 
@@ -100,6 +103,12 @@ public class AuthController {
             }
         });
         cookies.clear(response);
+    }
+
+    @PostMapping("/token-exchange")
+    @Operation(summary = "RFC 8693 风格委托令牌交换。仅接受原始用户访问令牌，签发不可再交换的短期委托令牌")
+    public TokenExchangeResponse tokenExchange(@RequestBody TokenExchangeRequest request) {
+        return tokenExchange.exchange(request);
     }
 
     @GetMapping("/me")
