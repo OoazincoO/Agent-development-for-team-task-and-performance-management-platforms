@@ -25,6 +25,7 @@
     <module>auth</module>
     <module>task</module>
     <module>report</module>
+    <module>stats</module>
     <module>app</module>
   </modules>
 
@@ -64,6 +65,11 @@
       <dependency>
         <groupId>com.teamtask</groupId>
         <artifactId>teamtask-report</artifactId>
+        <version>${project.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.teamtask</groupId>
+        <artifactId>teamtask-stats</artifactId>
         <version>${project.version}</version>
       </dependency>
       <dependency>

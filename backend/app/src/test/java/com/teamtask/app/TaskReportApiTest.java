@@ -8,8 +8,6 @@ import com.teamtask.user.AccountProvisioner;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
-import org.springframework.amqp.core.Message;
-import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -43,8 +41,6 @@ class TaskReportApiTest extends AbstractIntegrationTest {
     private TransactionTemplate transactionTemplate;
     @Autowired
     private OutboxRelay relay;
-    @Autowired
-    private RabbitTemplate rabbit;
 
     private DirectorySeed seed;
     private DirectorySeed other;
@@ -317,9 +313,26 @@ class TaskReportApiTest extends AbstractIntegrationTest {
         } finally {
             TenantContext.clear();
         }
-        Message message = rabbit.receive("metrics.events", 5000);
-        assertThat(message).isNotNull();
-        assertThat(message.getMessageProperties().getHeaders()).containsKeys("tenant_id", "message_id");
+        waitForBizEvents(seed.tenantId);
+    }
+
+    private void waitForBizEvents(long tenantId) throws Exception {
+        long deadline = System.currentTimeMillis() + 10_000;
+        while (System.currentTimeMillis() < deadline) {
+            try (java.sql.Connection connection = java.sql.DriverManager.getConnection(
+                    POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword());
+                 java.sql.PreparedStatement query = connection.prepareStatement(
+                         "SELECT count(*) FROM obs.biz_event WHERE tenant_id = ? AND event_type = 'task.created'")) {
+                query.setLong(1, tenantId);
+                try (java.sql.ResultSet rs = query.executeQuery()) {
+                    if (rs.next() && rs.getInt(1) > 0) {
+                        return;
+                    }
+                }
+            }
+            Thread.sleep(200);
+        }
+        throw new AssertionError("Outbox 事件未落入 obs.biz_event");
     }
 
     private org.springframework.test.web.servlet.ResultActions transit(
