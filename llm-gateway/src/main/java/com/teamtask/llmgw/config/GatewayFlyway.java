@@ -30,6 +30,9 @@ public final class GatewayFlyway {
                 .defaultSchema(defaultSchema)
                 .table(table)
                 .createSchemas(true)
+                // V207 会预先建好 llmgw / obs。schema 已存在且非空时，基线到 0，仍然执行网关 V1。
+                .baselineOnMigrate(true)
+                .baselineVersion("0")
                 .load();
         if (!SCHEMA.equals(flyway.getConfiguration().getDefaultSchema())
                 || !table.equals(flyway.getConfiguration().getTable())) {
