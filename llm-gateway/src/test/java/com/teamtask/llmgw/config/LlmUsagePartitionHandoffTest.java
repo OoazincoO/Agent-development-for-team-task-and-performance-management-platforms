@@ -78,6 +78,11 @@ class LlmUsagePartitionHandoffTest {
         migrateBackend(database, true);
         insertSentinel(database);
         assertThat(owner(database)).isEqualTo("obs_owner");
+        assertThat(query(database, """
+                SELECT CASE WHEN to_regprocedure('obs.park_llm_usage_for_gateway()') IS NOT NULL
+                             AND to_regprocedure('obs.restore_llm_usage_hold()') IS NOT NULL
+                       THEN 'present' ELSE 'missing' END
+                """)).containsExactly("present");
 
         LlmUsagePartitionHandoff.migrate(database, GatewayFlyway.create(database));
         LlmUsagePartitionHandoff.migrate(database, GatewayFlyway.create(database));
@@ -183,14 +188,24 @@ class LlmUsagePartitionHandoffTest {
     }
 
     @Test
-    void beforeV205ANonOwnerMigrationUserDoesNotBlockStartup() throws Exception {
-        DataSource database = database("before_v205");
+    void partitionedUsageWithoutV207FunctionsRefusesStartup() throws Exception {
+        DataSource database = database("before_v207");
         migrateBackend(database, false);
         insertSentinel(database);
-        assertThat(owner(database)).isNotEqualTo("obs_owner");
-        LlmUsagePartitionHandoff.migrate(database, GatewayFlyway.create(database));
-        assertPartitionPreserved(database, "CHAT", "LIVE");
-        assertThat(owner(database)).isNotEqualTo("obs_owner");
+        Flyway flyway = GatewayFlyway.create(database);
+        assertThatThrownBy(() -> LlmUsagePartitionHandoff.migrate(database, flyway))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("V207")
+                .hasMessageContaining("拒绝启动");
+        assertThat(query(database, """
+                SELECT CASE WHEN to_regclass('obs.llm_usage_hold') IS NULL THEN 'missing' ELSE 'present' END
+                """)).containsExactly("missing");
+        assertThat(query(database, """
+                SELECT c.relkind::text FROM pg_class c
+                JOIN pg_namespace n ON n.oid = c.relnamespace
+                WHERE n.nspname = 'obs' AND c.relname = 'llm_usage'
+                """)).containsExactly("p");
+        assertThat(query(database, "SELECT count(*) FROM obs.llm_usage")).containsExactly("1");
     }
 
     @Test
@@ -201,16 +216,60 @@ class LlmUsagePartitionHandoffTest {
         execute(database, "ALTER TABLE obs.llm_usage OWNER TO CURRENT_USER");
         Flyway flyway = GatewayFlyway.create(database);
         assertThatThrownBy(() -> LlmUsagePartitionHandoff.migrate(database, flyway))
-                .isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining("obs_owner");
+                .isInstanceOf(IllegalStateException.class);
         assertThat(query(database, """
                 SELECT CASE WHEN to_regclass('obs.llm_usage_hold') IS NOT NULL THEN 'present' ELSE 'missing' END
-                """)).containsExactly("present");
+                """)).containsExactly("missing");
+        assertThat(owner(database)).isNotEqualTo("obs_owner");
 
-        execute(database, "ALTER TABLE obs.llm_usage_hold OWNER TO obs_owner");
+        execute(database, "ALTER TABLE obs.llm_usage OWNER TO obs_owner");
         LlmUsagePartitionHandoff.migrate(database, flyway);
         assertPartitionPreserved(database, "CHAT", "LIVE");
         assertThat(owner(database)).isEqualTo("obs_owner");
+    }
+
+    @Test
+    void refusesToDropWhenHoldIsMissing() throws Exception {
+        DataSource database = database("hold_missing");
+        LlmUsagePartitionHandoff.migrate(database, GatewayFlyway.create(database));
+        new JdbcLlmUsageStore(new JdbcTemplate(database)).insert(usage(SENTINEL, "chat"));
+        LlmUsagePartitionHandoff.migrate(database, GatewayFlyway.create(database));
+        assertThat(query(database, "SELECT count(*) FROM obs.llm_usage")).containsExactly("1");
+        assertThat(query(database, """
+                SELECT CASE WHEN to_regclass('obs.llm_usage_hold') IS NULL THEN 'missing' ELSE 'present' END
+                """)).containsExactly("missing");
+        assertThat(query(database, """
+                SELECT c.relkind::text FROM pg_class c
+                JOIN pg_namespace n ON n.oid = c.relnamespace
+                WHERE n.nspname = 'obs' AND c.relname = 'llm_usage'
+                """)).containsExactly("r");
+    }
+
+    @Test
+    void refusesToDropWhenCurrentUsageIsStillPartitioned() throws Exception {
+        DataSource database = database("still_partitioned");
+        migrateBackend(database, true);
+        insertSentinel(database);
+        execute(database, "ALTER TABLE obs.llm_usage RENAME TO llm_usage_hold");
+        execute(database, """
+                CREATE TABLE obs.llm_usage (
+                    started_at timestamptz NOT NULL,
+                    tenant_id bigint NOT NULL
+                ) PARTITION BY RANGE (started_at)
+                """);
+        assertThatThrownBy(() -> LlmUsagePartitionHandoff.migrate(database, GatewayFlyway.create(database)))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("不是普通非分区表")
+                .hasMessageContaining("拒绝删除");
+        assertThat(query(database, """
+                SELECT c.relkind::text FROM pg_class c
+                JOIN pg_namespace n ON n.oid = c.relnamespace
+                WHERE n.nspname = 'obs' AND c.relname = 'llm_usage'
+                """)).containsExactly("p");
+        assertThat(query(database, """
+                SELECT CASE WHEN to_regclass('obs.llm_usage_hold') IS NOT NULL THEN 'present' ELSE 'missing' END
+                """)).containsExactly("present");
+        assertThat(query(database, "SELECT count(*) FROM obs.llm_usage_hold")).containsExactly("1");
     }
 
     private static com.teamtask.llmgw.usage.LlmUsageRecord usage(String requestId, String logical) {
@@ -266,42 +325,162 @@ class LlmUsagePartitionHandoffTest {
                 """).get(0);
     }
 
-    private static void migrateBackend(DataSource database, boolean includeV205) throws Exception {
-        execute(database, """
-                DO $body$
-                BEGIN
-                    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'obs_ops') THEN
-                        CREATE ROLE obs_ops NOLOGIN NOBYPASSRLS;
-                    END IF;
-                END
-                $body$
-                """);
+    static void migrateBackend(DataSource database, boolean includeV207) throws Exception {
+        if (!includeV207) {
+            execute(database, """
+                    DO $body$
+                    BEGIN
+                        IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'obs_ops') THEN
+                            CREATE ROLE obs_ops NOLOGIN NOBYPASSRLS;
+                        END IF;
+                    END
+                    $body$
+                    """);
+        } else {
+            provisionAuditFoundation(database);
+        }
         Flyway.configure()
                 .dataSource(database)
-                .locations("filesystem:" + metricsDir(includeV205).toAbsolutePath())
+                .locations("filesystem:" + metricsDir(includeV207).toAbsolutePath())
                 .table("flyway_schema_history")
                 .defaultSchema("public")
                 .load()
                 .migrate();
     }
 
-    private static synchronized Path metricsDir(boolean includeV205) throws Exception {
+    static void provisionAuditFoundation(DataSource database) throws Exception {
+        execute(database, """
+                DO $body$
+                BEGIN
+                    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'app_owner') THEN
+                        CREATE ROLE app_owner NOLOGIN NOBYPASSRLS NOINHERIT;
+                    END IF;
+                    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'auth_definer') THEN
+                        CREATE ROLE auth_definer NOLOGIN BYPASSRLS NOINHERIT;
+                    END IF;
+                    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'app_rw') THEN
+                        CREATE ROLE app_rw NOLOGIN NOSUPERUSER NOBYPASSRLS NOINHERIT;
+                    END IF;
+                END
+                $body$;
+                CREATE EXTENSION IF NOT EXISTS pgcrypto;
+                CREATE SCHEMA IF NOT EXISTS biz;
+                CREATE SCHEMA IF NOT EXISTS audit;
+                GRANT USAGE ON SCHEMA biz TO app_rw, auth_definer, app_owner;
+                CREATE TABLE IF NOT EXISTS audit.audit_log (
+                    tenant_id BIGINT NOT NULL,
+                    id BIGINT NOT NULL,
+                    actor_user_id BIGINT,
+                    agent_id TEXT,
+                    action TEXT NOT NULL,
+                    resource_type TEXT,
+                    resource_id TEXT,
+                    result VARCHAR(16) NOT NULL,
+                    detail JSONB,
+                    ip INET,
+                    trace_id TEXT,
+                    prev_hash TEXT,
+                    hash TEXT NOT NULL,
+                    confirmed_by BIGINT,
+                    data_scope TEXT,
+                    request_id TEXT,
+                    user_agent TEXT,
+                    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+                    PRIMARY KEY (tenant_id, id),
+                    CONSTRAINT audit_result_chk CHECK (result IN ('SUCCESS', 'DENIED', 'FAILURE'))
+                );
+                ALTER TABLE audit.audit_log ENABLE ROW LEVEL SECURITY;
+                ALTER TABLE audit.audit_log FORCE ROW LEVEL SECURITY;
+                DROP POLICY IF EXISTS tenant_isolation ON audit.audit_log;
+                CREATE POLICY tenant_isolation ON audit.audit_log
+                    USING (tenant_id = current_setting('app.tenant_id')::bigint)
+                    WITH CHECK (tenant_id = current_setting('app.tenant_id')::bigint);
+                GRANT USAGE ON SCHEMA audit TO app_rw, app_owner;
+                """);
+    }
+
+    private static synchronized Path metricsDir(boolean includeV207) throws Exception {
         Path source = repoRoot().resolve(MIGRATION_DIR);
         Path dir = repoRoot().resolve("llm-gateway/target/metrics-from-checkout-"
-                + (includeV205 ? "through-v205" : "through-v204"));
+                + (includeV207 ? "through-v207" : "through-v204"));
         Files.createDirectories(dir);
         List<String> names = new ArrayList<>(List.of("V202__task_state_events.sql", "V204__llm_observability.sql"));
-        if (includeV205) {
+        if (includeV207) {
+            names.add(0, "V200__audit_append_only_hash_chain.sql");
             names.add("V205__price_band_and_calendar.sql");
+            names.add("V207__gateway_role_and_ai_rw_obs_grants.sql");
         }
         for (String name : names) {
             Path from = source.resolve(name);
             if (!Files.isRegularFile(from)) {
                 throw new IllegalStateException("当前检出缺少 " + from);
             }
-            Files.copy(from, dir.resolve(name), StandardCopyOption.REPLACE_EXISTING);
+            if ("V200__audit_append_only_hash_chain.sql".equals(name)) {
+                // 角色是集群级对象。同一 EmbeddedPostgres 上多个库都会跑 V200，测试副本把建角色改成幂等。
+                Files.writeString(dir.resolve(name), idempotentV200Roles(Files.readString(from)));
+            } else {
+                Files.copy(from, dir.resolve(name), StandardCopyOption.REPLACE_EXISTING);
+            }
         }
         return dir;
+    }
+
+    private static String idempotentV200Roles(String sql) {
+        return sql
+                .replace("""
+                        CREATE ROLE ai_ro
+                            NOLOGIN
+                            NOSUPERUSER
+                            NOCREATEDB
+                            NOCREATEROLE
+                            NOREPLICATION
+                            NOBYPASSRLS
+                            NOINHERIT;
+                        """, """
+                        DO $body$
+                        BEGIN
+                            IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'ai_ro') THEN
+                                CREATE ROLE ai_ro NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT;
+                            END IF;
+                        END
+                        $body$;
+                        """)
+                .replace("""
+                        CREATE ROLE obs_ops
+                            NOLOGIN
+                            NOSUPERUSER
+                            NOCREATEDB
+                            NOCREATEROLE
+                            NOREPLICATION
+                            NOBYPASSRLS
+                            NOINHERIT;
+                        """, """
+                        DO $body$
+                        BEGIN
+                            IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'obs_ops') THEN
+                                CREATE ROLE obs_ops NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT;
+                            END IF;
+                        END
+                        $body$;
+                        """)
+                .replace("""
+                        CREATE ROLE audit_owner
+                            NOLOGIN
+                            NOSUPERUSER
+                            NOCREATEDB
+                            NOCREATEROLE
+                            NOREPLICATION
+                            NOBYPASSRLS
+                            NOINHERIT;
+                        """, """
+                        DO $body$
+                        BEGIN
+                            IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'audit_owner') THEN
+                                CREATE ROLE audit_owner NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT;
+                            END IF;
+                        END
+                        $body$;
+                        """);
     }
 
     private static Path repoRoot() {

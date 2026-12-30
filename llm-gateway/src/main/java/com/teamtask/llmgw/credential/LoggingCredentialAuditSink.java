@@ -5,6 +5,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
+import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
 import org.springframework.web.context.request.RequestAttributes;
 import org.springframework.web.context.request.RequestContextHolder;
@@ -20,10 +21,10 @@ import java.time.Instant;
  * 先看事件上的 traceId，再看 MDC 的 {@code traceId} / {@code trace_id}，最后看当前请求的 {@code traceparent}。
  * <p>
  * 在 #7 的真实认证接入之前，这里的操作者来自未签名的 {@code dev:} 令牌，不可信。
- * {@code audit.append_audit_log} 已在 main 上，但只授权给 {@code app_rw}、{@code obs_ops}、{@code ai_rw}。
- * 网关没有对应角色，也不在这里新增授权迁移，所以仍然只写这行日志。
+ * postgres 模式改由 {@link JdbcCredentialAuditSink} 写入 {@code audit.append_audit_log}。
  */
 @Component
+@Profile("!postgres")
 public class LoggingCredentialAuditSink implements CredentialAuditSink {
 
     private static final Logger log = LoggerFactory.getLogger(LoggingCredentialAuditSink.class);

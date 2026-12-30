@@ -32,6 +32,6 @@ public record CredentialAuditEvent(
         if (keyLast4 == null) {
             return "{}";
         }
-        return "{\"key_last4\":\"" + keyLast4 + "\"}";
+        return "{\"key_last4\":\"" + keyLast4.replace("\\", "\\\\").replace("\"", "\\\"") + "\"}";
     }
 }
