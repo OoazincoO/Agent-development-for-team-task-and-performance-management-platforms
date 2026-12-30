@@ -9,16 +9,6 @@ function emptyColumns(): BoardColumn[] {
   return TASK_STATUSES.map((status) => ({ status, tasks: [] }));
 }
 
-function childProgressOf(task: TaskSummary, tasks: TaskSummary[]): TaskSummary['childProgress'] {
-  const children = tasks.filter((item) => item.parentId === task.id);
-  if (children.length === 0) return null;
-  const active = children.filter((item) => item.status !== 'CLOSED');
-  return {
-    done: active.filter((item) => item.status === 'DONE').length,
-    total: active.length,
-  };
-}
-
 function summaryFromDetail(detail: TaskDetail): TaskSummary {
   return {
     id: detail.id,
@@ -39,14 +29,8 @@ export const useBoardStore = defineStore('board', () => {
   const loading = ref(false);
   const loadError = ref('');
 
-  function recomputeProgress() {
-    const tasks = columns.value.flatMap((column) => column.tasks);
-    for (const task of tasks) task.childProgress = childProgressOf(task, tasks);
-  }
-
   function setColumns(next: BoardColumn[]) {
     columns.value = next;
-    recomputeProgress();
   }
 
   async function load() {
@@ -89,7 +73,6 @@ export const useBoardStore = defineStore('board', () => {
         ...summaryFromDetail(updated),
       });
     }
-    recomputeProgress();
   }
 
   return { columns, loading, loadError, load, setColumns, applyUpdated };

@@ -7,7 +7,7 @@ import org.springframework.stereotype.Component;
 
 @Component
 @Conditional(LocalOrTestOnly.class)
-public class HmacAccessTokenVerifier implements AccessTokenVerifier {
+public class HmacAccessTokenVerifier {
 
     private final HmacTokens tokens;
     private final AiProperties properties;
@@ -17,7 +17,6 @@ public class HmacAccessTokenVerifier implements AccessTokenVerifier {
         this.properties = properties;
     }
 
-    @Override
     public UserPrincipal verify(String token, Instant now) {
         return tokens.verify(token, properties.getSecurity().getHmacSecret(), now);
     }

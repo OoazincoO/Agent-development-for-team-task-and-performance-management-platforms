@@ -245,12 +245,265 @@ async function handleAction(
   sendJson(res, 200, detail);
 }
 
+function requireIdempotency(req: IncomingMessage): void {
+  const keyHeader = req.headers['idempotency-key'];
+  const idempotencyKey = Array.isArray(keyHeader) ? keyHeader[0] : keyHeader;
+  if (!idempotencyKey?.trim()) {
+    throw new HttpError(400, 'IDEMPOTENCY_KEY_REQUIRED', '缺少 Idempotency-Key');
+  }
+}
+
+function handleTaskList(req: IncomingMessage, res: ServerResponse): void {
+  requireUser(req);
+  const tasks = getState().tasks;
+  sendJson(res, 200, {
+    items: tasks.map((task) => toSummary(task, tasks)),
+    total: tasks.length,
+  });
+}
+
+function handleUsers(req: IncomingMessage, res: ServerResponse): void {
+  requireUser(req);
+  sendJson(res, 200, {
+    items: getState().accounts.map((account) => ({
+      id: account.id,
+      name: account.name,
+      deptId: account.deptId,
+      status: 'ACTIVE',
+      roles: account.roles,
+      platformAdmin: account.platformAdmin,
+    })),
+    total: getState().accounts.length,
+  });
+}
+
+async function handleCreateTask(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  const account = requireUser(req);
+  requireIdempotency(req);
+  const body = await readJson(req);
+  if (!isRecord(body)) throw new HttpError(400, 'VALIDATION_ERROR', '请求体格式不正确');
+  const title = readString(body.title).trim();
+  const assigneeId = readString(body.assigneeId).trim();
+  const dueDate = readString(body.dueDate).trim();
+  if (!title || !assigneeId || !dueDate) {
+    throw new HttpError(400, 'VALIDATION_ERROR', '缺少标题、负责人或截止日期');
+  }
+  const task = {
+    id: `task-${Date.now()}`,
+    title,
+    description: readString(body.description),
+    status: 'TODO' as const,
+    priority: (readString(body.priority) || 'P2') as 'P0' | 'P1' | 'P2' | 'P3',
+    assigneeId,
+    creatorId: account.id,
+    deptName: '研发部',
+    dueDate,
+    blocked: false,
+    blockedReason: null,
+    closeReason: null,
+    lastReason: null,
+    parentId: readString(body.parentId).trim() || null,
+    version: 1,
+  };
+  getState().tasks.unshift(task);
+  sendJson(res, 200, toDetail(task, getState().tasks));
+}
+
+async function handlePatchTask(req: IncomingMessage, res: ServerResponse, taskId: string): Promise<void> {
+  requireUser(req);
+  requireIdempotency(req);
+  const body = await readJson(req);
+  if (!isRecord(body)) throw new HttpError(400, 'VALIDATION_ERROR', '请求体格式不正确');
+  const task = getState().tasks.find((item) => item.id === taskId);
+  if (!task) throw new HttpError(404, 'NOT_FOUND', '任务不存在');
+  if (typeof body.version === 'number' && task.version !== body.version) {
+    throw new HttpError(409, 'CONFLICT', '任务已被他人更新，请刷新看板');
+  }
+  if (readString(body.title).trim()) task.title = readString(body.title).trim();
+  if (typeof body.description === 'string') task.description = body.description;
+  if (readString(body.priority)) task.priority = readString(body.priority) as typeof task.priority;
+  task.version += 1;
+  sendJson(res, 200, toDetail(task, getState().tasks));
+}
+
+async function handleBlocked(req: IncomingMessage, res: ServerResponse, taskId: string): Promise<void> {
+  requireUser(req);
+  requireIdempotency(req);
+  const body = await readJson(req);
+  if (!isRecord(body)) throw new HttpError(400, 'VALIDATION_ERROR', '请求体格式不正确');
+  const task = getState().tasks.find((item) => item.id === taskId);
+  if (!task) throw new HttpError(404, 'NOT_FOUND', '任务不存在');
+  if (typeof body.version === 'number' && task.version !== body.version) {
+    throw new HttpError(409, 'CONFLICT', '任务已被他人更新，请刷新看板');
+  }
+  task.blocked = body.blocked === true;
+  task.blockedReason = task.blocked ? readString(body.reason) : null;
+  task.version += 1;
+  sendJson(res, 200, toDetail(task, getState().tasks));
+}
+
+async function handleDueChange(req: IncomingMessage, res: ServerResponse, taskId: string): Promise<void> {
+  const account = requireUser(req);
+  requireIdempotency(req);
+  const body = await readJson(req);
+  if (!isRecord(body)) throw new HttpError(400, 'VALIDATION_ERROR', '请求体格式不正确');
+  const task = getState().tasks.find((item) => item.id === taskId);
+  if (!task) throw new HttpError(404, 'NOT_FOUND', '任务不存在');
+  const newDueDate = readString(body.newDueDate).trim();
+  if (!newDueDate) throw new HttpError(400, 'VALIDATION_ERROR', '缺少新截止日期');
+  const leader = account.roles.includes('DEPT_LEADER') || account.roles.includes('SUPER_ADMIN');
+  if (leader) {
+    task.dueDate = newDueDate;
+    task.version += 1;
+  }
+  sendJson(res, 200, {
+    id: `due-${Date.now()}`,
+    taskId,
+    oldDueDate: task.dueDate,
+    newDueDate,
+    reasonType: readString(body.reasonType) || 'OTHER',
+    reason: readString(body.reason) || null,
+    applicantId: account.id,
+    approverId: leader ? account.id : null,
+    status: leader ? 'APPLIED' : 'PENDING',
+    resetsBaseline: readString(body.reasonType) === 'REQUIREMENT_CHANGE',
+  });
+}
+
+async function handleApproveDue(req: IncomingMessage, res: ServerResponse, changeId: string): Promise<void> {
+  const account = requireUser(req);
+  requireIdempotency(req);
+  if (!account.roles.includes('DEPT_LEADER') && !account.roles.includes('SUPER_ADMIN')) {
+    throw new HttpError(403, 'FORBIDDEN', '只有主管可以审批改期');
+  }
+  sendJson(res, 200, {
+    id: changeId,
+    taskId: '',
+    oldDueDate: '',
+    newDueDate: '',
+    reasonType: 'OTHER',
+    reason: null,
+    applicantId: account.id,
+    approverId: account.id,
+    status: 'APPROVED',
+    resetsBaseline: false,
+  });
+}
+
+interface MockReport {
+  id: string;
+  userId: string;
+  deptId: string;
+  reportDate: string;
+  status: string;
+  problems: string | null;
+  tomorrowPlan: string | null;
+  late: boolean;
+  submittedAt: string | null;
+  reviewedAt: string | null;
+  reviewerId: string | null;
+  reviewComment: string | null;
+  returnReason: string | null;
+  source: string;
+  aiDraftId: string | null;
+  version: number;
+  hoursTotal: number;
+  items: Array<{ id: string; taskId: string | null; content: string; hours: number }>;
+}
+
+const mockReports: MockReport[] = [];
+
+function handleReportList(req: IncomingMessage, res: ServerResponse): void {
+  requireUser(req);
+  sendJson(res, 200, { items: mockReports, total: mockReports.length });
+}
+
+async function handleSaveReport(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  const account = requireUser(req);
+  requireIdempotency(req);
+  const body = await readJson(req);
+  if (!isRecord(body)) throw new HttpError(400, 'VALIDATION_ERROR', '请求体格式不正确');
+  const reportDate = readString(body.reportDate).trim();
+  const items = Array.isArray(body.items) ? body.items : [];
+  const mapped = items.flatMap((item, index) => {
+    if (!isRecord(item)) return [];
+    return [
+      {
+        id: `item-${index}`,
+        taskId: readString(item.taskId).trim() || null,
+        content: readString(item.content),
+        hours: typeof item.hours === 'number' ? item.hours : 0.5,
+      },
+    ];
+  });
+  const existing = mockReports.find((item) => item.userId === account.id && item.reportDate === reportDate);
+  const report: MockReport = existing ?? {
+    id: `report-${Date.now()}`,
+    userId: account.id,
+    deptId: account.deptId,
+    reportDate,
+    status: 'DRAFT',
+    problems: null,
+    tomorrowPlan: null,
+    late: false,
+    submittedAt: null,
+    reviewedAt: null,
+    reviewerId: null,
+    reviewComment: null,
+    returnReason: null,
+    source: 'MANUAL',
+    aiDraftId: null,
+    version: 1,
+    hoursTotal: 0,
+    items: [],
+  };
+  report.problems = readString(body.problems) || null;
+  report.tomorrowPlan = readString(body.tomorrowPlan) || null;
+  report.source = readString(body.source) || 'MANUAL';
+  report.aiDraftId = readString(body.aiDraftId) || null;
+  report.items = mapped;
+  report.hoursTotal = mapped.reduce((sum, item) => sum + item.hours, 0);
+  report.status = report.status === 'RETURNED' ? 'RETURNED' : 'DRAFT';
+  if (!existing) mockReports.unshift(report);
+  sendJson(res, 200, report);
+}
+
+async function handleReportAction(
+  req: IncomingMessage,
+  res: ServerResponse,
+  reportId: string,
+  action: string,
+): Promise<void> {
+  const account = requireUser(req);
+  requireIdempotency(req);
+  const report = mockReports.find((item) => item.id === reportId);
+  if (!report) throw new HttpError(404, 'NOT_FOUND', '日报不存在');
+  const body = await readJson(req);
+  if (action === 'submit') {
+    report.status = 'SUBMITTED';
+    report.submittedAt = new Date().toISOString();
+  } else if (action === 'review') {
+    report.status = 'REVIEWED';
+    report.reviewComment = isRecord(body) ? readString(body.comment) : '';
+    report.reviewerId = account.id;
+    report.reviewedAt = new Date().toISOString();
+  } else {
+    report.status = 'RETURNED';
+    report.returnReason = isRecord(body) ? readString(body.reason) : '';
+  }
+  sendJson(res, 200, report);
+}
+
 export async function handleMockRequest(
   req: IncomingMessage,
   res: ServerResponse,
 ): Promise<boolean> {
   const url = new URL(req.url ?? '/', 'http://localhost');
-  if (!url.pathname.startsWith('/api/')) return false;
+  if (!url.pathname.startsWith('/api/') && !url.pathname.startsWith('/admin/')) return false;
+  if (url.pathname.startsWith('/admin/')) {
+    sendError(res, 503, 'UPSTREAM_UNAVAILABLE', 'mock 模式不提供模型配置，请关闭 VITE_USE_MOCK 并启动 llm-gateway');
+    return true;
+  }
   try {
     const path = url.pathname;
     if (path === '/api/v1/auth/login' && req.method === 'POST') {
@@ -273,13 +526,61 @@ export async function handleMockRequest(
       handleMe(req, res);
       return true;
     }
+    if (path.startsWith('/api/ai/')) {
+      requireUser(req);
+      throw new HttpError(503, 'UPSTREAM_UNAVAILABLE', 'mock 模式不提供 AI 助手，请关闭 VITE_USE_MOCK 并启动 ai-assistant');
+    }
     if (path === '/api/v1/tasks/board' && req.method === 'GET') {
       handleBoard(req, res, url);
+      return true;
+    }
+    if (path === '/api/v1/tasks' && req.method === 'GET') {
+      handleTaskList(req, res);
+      return true;
+    }
+    if (path === '/api/v1/tasks' && req.method === 'POST') {
+      await handleCreateTask(req, res);
+      return true;
+    }
+    if (path === '/api/v1/users' && req.method === 'GET') {
+      handleUsers(req, res);
+      return true;
+    }
+    if (path === '/api/v1/reports' && req.method === 'GET') {
+      handleReportList(req, res);
+      return true;
+    }
+    if (path === '/api/v1/reports' && req.method === 'POST') {
+      await handleSaveReport(req, res);
+      return true;
+    }
+    const reportAction = path.match(/^\/api\/v1\/reports\/([^/]+)\/(submit|review|return)$/);
+    if (reportAction?.[1] && reportAction[2] && req.method === 'POST') {
+      await handleReportAction(req, res, decodeURIComponent(reportAction[1]), reportAction[2]);
       return true;
     }
     const detailMatch = path.match(/^\/api\/v1\/tasks\/([^/]+)$/);
     if (detailMatch?.[1] && req.method === 'GET') {
       handleTask(req, res, decodeURIComponent(detailMatch[1]));
+      return true;
+    }
+    if (detailMatch?.[1] && req.method === 'PATCH') {
+      await handlePatchTask(req, res, decodeURIComponent(detailMatch[1]));
+      return true;
+    }
+    const blockedMatch = path.match(/^\/api\/v1\/tasks\/([^/]+)\/blocked$/);
+    if (blockedMatch?.[1] && req.method === 'POST') {
+      await handleBlocked(req, res, decodeURIComponent(blockedMatch[1]));
+      return true;
+    }
+    const dueMatch = path.match(/^\/api\/v1\/tasks\/([^/]+)\/due-changes$/);
+    if (dueMatch?.[1] && req.method === 'POST') {
+      await handleDueChange(req, res, decodeURIComponent(dueMatch[1]));
+      return true;
+    }
+    const approveMatch = path.match(/^\/api\/v1\/due-changes\/([^/]+)\/approve$/);
+    if (approveMatch?.[1] && req.method === 'POST') {
+      await handleApproveDue(req, res, decodeURIComponent(approveMatch[1]));
       return true;
     }
     const actionMatch = path.match(/^\/api\/v1\/tasks\/([^/]+)\/actions\/([^/]+)$/);

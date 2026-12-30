@@ -11,6 +11,22 @@ export default defineConfig(({ command, mode, isPreview }) => {
   }
   const useMock = command === 'serve' && !isPreview && env.VITE_USE_MOCK === 'true';
   const proxyTarget = env.API_PROXY_TARGET || 'http://localhost:8080';
+  const aiProxyTarget = env.AI_PROXY_TARGET || 'http://localhost:8082';
+  const gatewayProxyTarget = env.LLM_GATEWAY_PROXY_TARGET || 'http://localhost:8081';
+  const proxy = {
+    '/api/ai': {
+      target: aiProxyTarget,
+      changeOrigin: true,
+    },
+    '/admin': {
+      target: gatewayProxyTarget,
+      changeOrigin: true,
+    },
+    '/api': {
+      target: proxyTarget,
+      changeOrigin: true,
+    },
+  };
 
   return {
     plugins: [vue(), ...(useMock ? [mockApiPlugin()] : [])],
@@ -21,25 +37,11 @@ export default defineConfig(({ command, mode, isPreview }) => {
     },
     server: {
       port: 5173,
-      ...(useMock
-        ? {}
-        : {
-            proxy: {
-              '/api': {
-                target: proxyTarget,
-                changeOrigin: true,
-              },
-            },
-          }),
+      ...(useMock ? {} : { proxy }),
     },
     preview: {
       port: 4173,
-      proxy: {
-        '/api': {
-          target: proxyTarget,
-          changeOrigin: true,
-        },
-      },
+      proxy,
     },
   };
 });

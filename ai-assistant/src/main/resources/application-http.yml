@@ -1,0 +1,15 @@
+# 与本地 backend / llm-gateway 联调。必须同时配置令牌交换地址。
+# 启动示例：
+#   SPRING_PROFILES_ACTIVE=local,http \
+#   AI_TOKEN_EXCHANGE_URL=http://localhost:8080/api/v1/auth/token-exchange \
+#   JWT_PUBLIC_KEY_PATH=../backend/app/.local/jwt-public.pem \
+#   ./mvnw spring-boot:run
+ai:
+  gateway:
+    mode: ${AI_GATEWAY_MODE:http}
+    base-url: ${LLM_GATEWAY_BASE_URL:http://localhost:8081}
+  business:
+    mode: ${AI_BUSINESS_MODE:http}
+    base-url: ${BUSINESS_API_BASE_URL:http://localhost:8080}
+  obo:
+    token-exchange-url: ${AI_TOKEN_EXCHANGE_URL:http://localhost:8080/api/v1/auth/token-exchange}

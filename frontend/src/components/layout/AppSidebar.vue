@@ -1,3 +1,11 @@
+<script setup lang="ts">
+import { computed } from 'vue';
+import { useAuthStore } from '@/stores/auth';
+
+const auth = useAuthStore();
+const showModels = computed(() => !!auth.user?.platformAdmin);
+</script>
+
 <template>
   <aside class="sidebar">
     <div class="brand">
@@ -9,6 +17,8 @@
     </div>
     <nav class="nav" aria-label="主导航">
       <router-link to="/board">任务看板</router-link>
+      <router-link to="/reports">日报</router-link>
+      <router-link v-if="showModels" to="/settings/models">模型配置</router-link>
     </nav>
   </aside>
 </template>

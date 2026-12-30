@@ -2,6 +2,7 @@
 import { onMounted, ref } from 'vue';
 import KanbanColumn from '@/components/board/KanbanColumn.vue';
 import TaskDetailDrawer from '@/components/board/TaskDetailDrawer.vue';
+import TaskEditorDialog from '@/components/board/TaskEditorDialog.vue';
 import TransitionReasonDialog from '@/components/board/TransitionReasonDialog.vue';
 import { useKanbanDrag } from '@/composables/useKanbanDrag';
 import { useBoardStore } from '@/stores/board';
@@ -21,6 +22,7 @@ const {
 } = useKanbanDrag();
 const drawerOpen = ref(false);
 const selectedId = ref<string | null>(null);
+const editorOpen = ref(false);
 
 onMounted(() => {
   void board.load();
@@ -38,10 +40,11 @@ function openTask(taskId: string) {
     <header class="page-head">
       <div>
         <h2>任务看板</h2>
-        <p>按状态拖拽卡片。不符合状态机的移动会失败，卡片回到原列并提示原因。</p>
+        <p>列表、详情、编辑、状态流转、阻塞和改期都走真实任务接口。不符合状态机的移动会失败并回滚。</p>
       </div>
       <div class="actions">
         <span v-if="saving" class="saving">正在更新状态…</span>
+        <el-button @click="editorOpen = true">新建任务</el-button>
         <el-button :loading="board.loading" @click="board.load()">刷新</el-button>
       </div>
     </header>
@@ -70,7 +73,8 @@ function openTask(taskId: string) {
       />
     </div>
 
-    <TaskDetailDrawer v-model="drawerOpen" :task-id="selectedId" />
+    <TaskDetailDrawer v-model="drawerOpen" :task-id="selectedId" @changed="board.load()" />
+    <TaskEditorDialog v-model="editorOpen" :task="null" @saved="board.load()" />
     <TransitionReasonDialog
       v-model="reasonVisible"
       :kind="reasonKind"
