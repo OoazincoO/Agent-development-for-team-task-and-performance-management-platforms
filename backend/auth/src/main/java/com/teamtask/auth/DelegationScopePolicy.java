@@ -7,7 +7,7 @@ public final class DelegationScopePolicy {
 
     private static final Pattern TASK_ID = Pattern.compile("^/api/v1/tasks/[0-9]+$");
     private static final Pattern SUBTASKS_BATCH = Pattern.compile("^/api/v1/tasks/[0-9]+/subtasks:batch$");
-    private static final Pattern REPORT_DRAFT = Pattern.compile("^/api/v1/reports/[^/]+/draft$");
+    private static final Pattern REPORT_DRAFT = Pattern.compile("^/api/v1/reports/\\d{4}-\\d{2}-\\d{2}/draft$");
 
     private DelegationScopePolicy() {
     }

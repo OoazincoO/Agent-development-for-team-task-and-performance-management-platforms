@@ -1,5 +1,6 @@
 package com.teamtask.report;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.teamtask.common.audit.AuditRecord;
 import com.teamtask.common.audit.AuditSink;
 import com.teamtask.common.error.ApiException;
@@ -104,6 +105,50 @@ public class ReportService {
     }
 
     @Transactional
+    public ReportResponse saveAiDraft(TeamPrincipal actor, LocalDate date, ReportDraftWriteRequest request) {
+        requirePermission(actor, Permissions.REPORT_WRITE, "REPORT_WRITE", date.toString());
+        if (request == null) {
+            throw ApiException.badRequest(ErrorCode.VALIDATION_ERROR, "请求参数不合法");
+        }
+        String source = request.source() == null || request.source().isBlank() ? "AI_DRAFT" : request.source();
+        if (!"AI_DRAFT".equals(source)) {
+            throw ApiException.badRequest(ErrorCode.VALIDATION_ERROR, "日报来源必须是 AI_DRAFT");
+        }
+        Long aiDraftId = request.aiDraftId();
+        if (aiDraftId == null) {
+            throw ApiException.unprocessable("AI 草稿日报必须带 aiDraftId");
+        }
+        MappedDraft mapped = mapDraft(request);
+        ReportRepository.ReportRow existing = reports.findByUserDate(actor.tenantId(), actor.userId(), date).orElse(null);
+        if (existing != null) {
+            if (existing.reviewedAt() != null) {
+                throw ApiException.conflict(ErrorCode.CONFLICT, "当天日报已点评，不能覆盖草稿");
+            }
+            if (!"DRAFT".equals(existing.status()) && !"RETURNED".equals(existing.status())) {
+                throw ApiException.conflict(ErrorCode.CONFLICT, "当天日报已提交，不能覆盖草稿");
+            }
+            reports.updateDraft(
+                    actor.tenantId(), existing.id(), mapped.problems(), mapped.tomorrowPlan(), source, aiDraftId);
+            reports.replaceItems(actor.tenantId(), existing.id(), mapped.items());
+            audit.record(success(actor, "REPORT_UPDATE", existing.id(), Map.of(
+                    "source", source, "ai_draft_id", aiDraftId, "report_date", date.toString())));
+            return toResponse(actor.tenantId(), reports.find(actor.tenantId(), existing.id()).orElseThrow());
+        }
+        long reportId = ids.next();
+        try {
+            reports.insert(
+                    actor.tenantId(), reportId, actor.userId(), actor.deptId(), date,
+                    "DRAFT", mapped.problems(), mapped.tomorrowPlan(), source, aiDraftId);
+        } catch (DataIntegrityViolationException ex) {
+            throw ApiException.conflict(ErrorCode.CONFLICT, "当天日报已存在");
+        }
+        reports.replaceItems(actor.tenantId(), reportId, mapped.items());
+        audit.record(success(actor, "REPORT_CREATE", reportId, Map.of(
+                "report_date", date.toString(), "source", source, "ai_draft_id", aiDraftId)));
+        return toResponse(actor.tenantId(), reports.find(actor.tenantId(), reportId).orElseThrow());
+    }
+
+    @Transactional
     public ReportResponse submit(TeamPrincipal actor, long reportId) {
         ReportRepository.ReportRow row = requireVisible(actor, reportId, "REPORT_SUBMIT");
         if (row.userId() != actor.userId()) {
@@ -195,6 +240,110 @@ public class ReportService {
             return List.of();
         }
         return depts.descendantIds(actor.tenantId(), actor.deptId());
+    }
+
+    private MappedDraft mapDraft(ReportDraftWriteRequest request) {
+        JsonNode content = request.content();
+        if (content != null && !content.isNull() && content.isObject()
+                && (content.has("done") || content.has("hours") || content.has("planTomorrow") || content.has("summary"))) {
+            String problems = joinTexts(content.path("blockers"));
+            if (problems.isBlank()) {
+                problems = content.path("summary").asText("");
+            }
+            String tomorrow = joinTexts(content.path("planTomorrow"));
+            List<ReportRepository.ItemRow> items = new ArrayList<>();
+            JsonNode hours = content.path("hours");
+            if (hours.isArray()) {
+                for (JsonNode hour : hours) {
+                    BigDecimal value = hour.path("value").isNumber()
+                            ? hour.get("value").decimalValue()
+                            : new BigDecimal(hour.path("value").asText("0"));
+                    if (value.multiply(BigDecimal.valueOf(2)).stripTrailingZeros().scale() > 0
+                            || value.compareTo(new BigDecimal("0.5")) < 0) {
+                        throw ApiException.unprocessable("耗时必须是 0.5 小时的倍数");
+                    }
+                    String taskRef = hour.path("taskRef").asText("");
+                    Long taskId = parseTaskRef(taskRef);
+                    String text = firstText(content.path("done"), taskRef);
+                    if (text.isBlank()) {
+                        text = firstText(content.path("inProgress"), taskRef);
+                    }
+                    if (text.isBlank()) {
+                        text = content.path("summary").asText("登记工时");
+                    }
+                    items.add(new ReportRepository.ItemRow(ids.next(), taskId, text, value));
+                }
+            }
+            if (items.isEmpty()) {
+                String text = content.path("summary").asText("");
+                if (text.isBlank()) {
+                    text = firstText(content.path("done"), "");
+                }
+                if (text.isBlank()) {
+                    text = "AI 日报草稿";
+                }
+                items.add(new ReportRepository.ItemRow(ids.next(), null, text, new BigDecimal("0.5")));
+            }
+            return new MappedDraft(problems, tomorrow, items);
+        }
+        return new MappedDraft(
+                request.problems(),
+                request.tomorrowPlan(),
+                toItems(request.items()));
+    }
+
+    private static String joinTexts(JsonNode array) {
+        if (array == null || !array.isArray() || array.isEmpty()) {
+            return "";
+        }
+        List<String> parts = new ArrayList<>();
+        array.forEach(item -> {
+            String text = item.path("text").asText("");
+            if (!text.isBlank()) {
+                parts.add(text);
+            }
+        });
+        return String.join("；", parts);
+    }
+
+    private static String firstText(JsonNode array, String taskRef) {
+        if (array == null || !array.isArray()) {
+            return "";
+        }
+        for (JsonNode item : array) {
+            if (taskRef != null && !taskRef.isBlank()) {
+                boolean matched = false;
+                for (JsonNode ref : item.path("refs")) {
+                    if (taskRef.equals(ref.asText())) {
+                        matched = true;
+                        break;
+                    }
+                }
+                if (!matched && item.has("taskRef") && !taskRef.equals(item.path("taskRef").asText())) {
+                    continue;
+                }
+            }
+            String text = item.path("text").asText("");
+            if (!text.isBlank()) {
+                return text;
+            }
+        }
+        return "";
+    }
+
+    private static Long parseTaskRef(String taskRef) {
+        if (taskRef == null || taskRef.isBlank()) {
+            return null;
+        }
+        String raw = taskRef.startsWith("T-") ? taskRef.substring(2) : taskRef;
+        try {
+            return Long.parseLong(raw);
+        } catch (NumberFormatException ex) {
+            return null;
+        }
+    }
+
+    private record MappedDraft(String problems, String tomorrowPlan, List<ReportRepository.ItemRow> items) {
     }
 
     private List<ReportRepository.ItemRow> toItems(List<ReportItemRequest> items) {
