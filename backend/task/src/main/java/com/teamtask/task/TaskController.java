@@ -113,6 +113,21 @@ public class TaskController {
         return tasks.decideDueChange(principal(authentication), id, request);
     }
 
+    @PostMapping("/tasks/{parentId}/subtasks:batch")
+    @Operation(summary = "批量创建 AI 拆解子任务。必须带 Idempotency-Key")
+    public IdsResponse createSubtasks(
+            Authentication authentication,
+            @PathVariable long parentId,
+            @RequestBody SubtaskBatchRequest request) {
+        return tasks.createSubtasks(principal(authentication), parentId, request);
+    }
+
+    @PostMapping("/tasks:batch-close")
+    @Operation(summary = "批量关闭 AI 创建的未完成子任务。必须带 Idempotency-Key")
+    public IdsResponse batchClose(Authentication authentication, @RequestBody BatchCloseRequest request) {
+        return tasks.batchClose(principal(authentication), request);
+    }
+
     private static TeamPrincipal principal(Authentication authentication) {
         if (authentication == null || !(authentication.getPrincipal() instanceof TeamPrincipal principal)) {
             throw ApiException.unauthorized(ErrorCode.UNAUTHORIZED, "未登录");

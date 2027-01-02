@@ -51,6 +51,32 @@ public class TaskRepository {
                 row.title(), row.description());
     }
 
+    public void updateAiTrace(long tenantId, long taskId, String aiTraceId) {
+        jdbc.update(
+                "UPDATE biz.task SET ai_trace_id = ? WHERE tenant_id = ? AND id = ? AND deleted = false",
+                aiTraceId, tenantId, taskId);
+    }
+
+    public Long lastTransitionOperator(long tenantId, long taskId) {
+        List<Long> rows = jdbc.query(
+                """
+                SELECT operator_id FROM biz.task_transition
+                WHERE tenant_id = ? AND task_id = ?
+                ORDER BY changed_at DESC, id DESC
+                LIMIT 1
+                """,
+                (rs, n) -> rs.getLong(1),
+                tenantId, taskId);
+        return rows.stream().findFirst().orElse(null);
+    }
+
+    public int transitionCount(long tenantId, long taskId) {
+        Integer count = jdbc.queryForObject(
+                "SELECT count(*)::int FROM biz.task_transition WHERE tenant_id = ? AND task_id = ?",
+                Integer.class, tenantId, taskId);
+        return count == null ? 0 : count;
+    }
+
     public Optional<TaskRow> find(long tenantId, long taskId) {
         List<TaskRow> rows = jdbc.query(
                 "SELECT " + TASK_COLUMNS + " FROM biz.task WHERE tenant_id = ? AND id = ? AND deleted = false",

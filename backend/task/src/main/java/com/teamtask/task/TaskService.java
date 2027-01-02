@@ -7,6 +7,7 @@ import com.teamtask.common.error.ErrorCode;
 import com.teamtask.common.id.SnowflakeIdGenerator;
 import com.teamtask.common.outbox.OutboxRecord;
 import com.teamtask.common.outbox.OutboxSink;
+import com.teamtask.common.security.ActingAgent;
 import com.teamtask.common.security.DataScope;
 import com.teamtask.common.security.Permissions;
 import com.teamtask.common.security.Roles;
@@ -18,9 +19,12 @@ import com.teamtask.org.DeptRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -153,7 +157,7 @@ public class TaskService {
         }
         tasks.insertTransition(
                 actor.tenantId(), ids.next(), taskId, null, TaskStatus.TODO.name(), "create",
-                actor.userId(), null, null, null, assigneeId, assigneeDept, TraceIds.current());
+                actor.userId(), ActingAgent.current(), null, null, assigneeId, assigneeDept, TraceIds.current());
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("to_status", TaskStatus.TODO.name());
         payload.put("creator_id", actor.userId());
@@ -354,6 +358,224 @@ public class TaskService {
         return dueResponse(tasks.findDueChange(actor.tenantId(), changeId).orElseThrow());
     }
 
+    @Transactional
+    public IdsResponse createSubtasks(TeamPrincipal actor, long parentId, SubtaskBatchRequest request) {
+        requirePermission(actor, Permissions.TASK_WRITE, "TASK_WRITE", Long.toString(parentId));
+        if (request == null || request.subtasks() == null || request.subtasks().isEmpty()) {
+            throw ApiException.unprocessable("子任务列表不能为空");
+        }
+        if (request.subtasks().size() > 20) {
+            throw ApiException.unprocessable("一次最多创建 20 条子任务");
+        }
+        String source = request.source() == null || request.source().isBlank() ? "AI_SPLIT" : request.source();
+        if (!"AI_SPLIT".equals(source)) {
+            throw ApiException.badRequest(ErrorCode.VALIDATION_ERROR, "子任务来源必须是 AI_SPLIT");
+        }
+        if (request.draftId() == null) {
+            throw ApiException.unprocessable("AI 拆解子任务必须带 draftId");
+        }
+        TaskRow parent = requireVisible(actor, parentId, "TASK_WRITE");
+        if (parent.parentId() != null) {
+            throw ApiException.unprocessable("任务最多两级");
+        }
+        if (TaskStatus.CLOSED.name().equals(parent.status()) || TaskStatus.DONE.name().equals(parent.status())) {
+            throw ApiException.conflict(ErrorCode.CONFLICT, "已完成或已关闭的父任务不能再拆解");
+        }
+        List<Long> created = new ArrayList<>();
+        Map<Integer, Long> byIndex = new HashMap<>();
+        Set<Integer> seenIndex = new HashSet<>();
+        int fallbackIndex = 0;
+        for (SubtaskBatchRequest.SubtaskItemRequest item : request.subtasks()) {
+            if (item == null || item.title() == null || item.title().isBlank()) {
+                throw ApiException.badRequest(ErrorCode.VALIDATION_ERROR, "子任务标题不能为空");
+            }
+            String title = item.title().trim();
+            if (title.length() > 200) {
+                throw ApiException.badRequest(ErrorCode.VALIDATION_ERROR, "子任务标题过长");
+            }
+            int index = item.index() == null ? fallbackIndex : item.index();
+            fallbackIndex++;
+            if (!seenIndex.add(index)) {
+                throw ApiException.unprocessable("子任务序号重复");
+            }
+            long assigneeId = item.assigneeId() == null || item.assigneeId().isBlank()
+                    ? parent.assigneeId() : parseId(item.assigneeId(), "assigneeId");
+            Long assigneeDept = tasks.userDept(actor.tenantId(), assigneeId);
+            if (assigneeDept == null) {
+                throw ApiException.unprocessable("负责人不存在或已停用");
+            }
+            if (actor.dataScope() == DataScope.SELF && assigneeId != actor.userId()) {
+                deny(actor, "TASK_WRITE", Long.toString(parentId), "assign_others");
+                throw ApiException.forbidden("只能为自己创建任务");
+            }
+            if (actor.dataScope() == DataScope.DEPT_AND_SUB && !visibleDeptIds(actor).contains(assigneeDept)
+                    && assigneeId != actor.userId()) {
+                deny(actor, "TASK_WRITE", Long.toString(parentId), "assignee_out_of_scope");
+                throw ApiException.forbidden("不能把任务分配给数据范围外的成员");
+            }
+            String priority = item.priority() == null || item.priority().isBlank() ? parent.priority() : item.priority();
+            if (!PRIORITIES.contains(priority)) {
+                throw ApiException.badRequest(ErrorCode.VALIDATION_ERROR, "优先级不合法");
+            }
+            LocalDate dueDate = parent.dueDate();
+            if (item.dueDate() != null && !item.dueDate().isBlank()) {
+                try {
+                    dueDate = LocalDate.parse(item.dueDate());
+                } catch (RuntimeException ex) {
+                    throw ApiException.badRequest(ErrorCode.VALIDATION_ERROR, "截止日期不合法");
+                }
+            }
+            if (dueDate.isAfter(parent.dueDate())) {
+                throw ApiException.unprocessable("子任务截止日不得晚于父任务截止日");
+            }
+            String description = item.description();
+            if ((description == null || description.isBlank()) && item.acceptance() != null && !item.acceptance().isBlank()) {
+                description = item.acceptance().trim();
+            }
+            BigDecimal hours = item.estimateHours();
+            long taskId = ids.next();
+            TaskRow row = new TaskRow(
+                    taskId, actor.tenantId(), parentId, title, description,
+                    TaskStatus.TODO.name(), priority, assigneeId, assigneeDept, actor.userId(),
+                    dueDate, null, hours, false, null, null, 0, true, false,
+                    "AI_SPLIT", request.draftId(), Instant.now(), null, null, null, null, null, 0, false);
+            tasks.insert(row);
+            if (request.aiTraceId() != null && !request.aiTraceId().isBlank()) {
+                tasks.updateAiTrace(actor.tenantId(), taskId, request.aiTraceId().trim());
+            }
+            tasks.insertTransition(
+                    actor.tenantId(), ids.next(), taskId, null, TaskStatus.TODO.name(), "create",
+                    actor.userId(), ActingAgent.current(), null, null, assigneeId, assigneeDept, TraceIds.current());
+            Map<String, Object> payload = new LinkedHashMap<>();
+            payload.put("to_status", TaskStatus.TODO.name());
+            payload.put("creator_id", actor.userId());
+            payload.put("assignee_id", assigneeId);
+            payload.put("dept_id", assigneeDept);
+            payload.put("parent_id", parentId);
+            payload.put("is_leaf", true);
+            payload.put("priority", priority);
+            payload.put("due_date", dueDate.toString());
+            payload.put("is_backfill", false);
+            payload.put("source", "AI_SPLIT");
+            payload.put("ai_draft_id", request.draftId());
+            outbox.append(new OutboxRecord(actor.tenantId(), "task", taskId, "task.created", payload, traceparent()));
+            audit.record(success(actor, "TASK_CREATE", taskId, Map.of(
+                    "assignee_id", assigneeId,
+                    "source", "AI_SPLIT",
+                    "draft_id", request.draftId(),
+                    "parent_id", parentId)));
+            created.add(taskId);
+            byIndex.put(index, taskId);
+        }
+        tasks.markParentNotLeaf(actor.tenantId(), parentId);
+        for (SubtaskBatchRequest.SubtaskItemRequest item : request.subtasks()) {
+            int index = item.index() == null ? createdIndex(request.subtasks(), item) : item.index();
+            Long taskId = byIndex.get(index);
+            if (taskId == null || item.dependsOn() == null || item.dependsOn().isEmpty()) {
+                continue;
+            }
+            List<Long> deps = new ArrayList<>();
+            for (Integer depIndex : item.dependsOn()) {
+                Long depId = depIndex == null ? null : byIndex.get(depIndex);
+                if (depId == null || depId.equals(taskId)) {
+                    throw ApiException.unprocessable("子任务依赖不合法");
+                }
+                deps.add(depId);
+            }
+            tasks.replaceDependencies(actor.tenantId(), taskId, deps);
+        }
+        return new IdsResponse(List.copyOf(created));
+    }
+
+    @Transactional
+    public IdsResponse batchClose(TeamPrincipal actor, BatchCloseRequest request) {
+        requirePermission(actor, Permissions.TASK_WRITE, "TASK_WRITE", null);
+        if (request == null || request.ids() == null || request.ids().isEmpty()) {
+            throw ApiException.unprocessable("关闭列表不能为空");
+        }
+        String closeReason = request.close_reason() == null || request.close_reason().isBlank()
+                ? "CANCELLED" : request.close_reason().trim();
+        if (!"CANCELLED".equals(closeReason) || !CloseReason.valid(closeReason)) {
+            throw ApiException.unprocessable("批量撤销只接受 close_reason=CANCELLED");
+        }
+        List<Long> idsToClose = request.ids().stream().distinct().sorted().toList();
+        List<TaskRow> locked = new ArrayList<>();
+        for (Long taskId : idsToClose) {
+            if (taskId == null) {
+                throw ApiException.badRequest(ErrorCode.VALIDATION_ERROR, "任务 id 不合法");
+            }
+            TaskRow visible = tasks.find(actor.tenantId(), taskId).orElse(null);
+            List<Long> deptIds = visibleDeptIds(actor);
+            if (visible == null || !tasks.visible(actor.tenantId(), actor.dataScope(), actor.userId(), deptIds, visible)) {
+                hide(actor, "TASK_CLOSE", taskId, visible == null ? "not_found" : "out_of_scope");
+            }
+            TaskRow row = tasks.lock(actor.tenantId(), taskId).orElseThrow(() -> ApiException.notFound("任务不存在"));
+            locked.add(row);
+        }
+        Instant now = Instant.now();
+        for (TaskRow task : locked) {
+            if (!"AI_SPLIT".equals(task.source())) {
+                throw ApiException.unprocessable("只能撤销 AI 创建的子任务");
+            }
+            if (actor.userId() != task.creatorId() && actor.userId() != task.assigneeId() && !isLeader(actor)) {
+                denyVisible(actor, "TASK_CLOSE", task.id(), "not_creator_or_assignee");
+                throw ApiException.forbidden("没有关闭该任务的权限");
+            }
+            TaskStatus from = TaskStatus.valueOf(task.status());
+            if (from == TaskStatus.DONE || from == TaskStatus.CLOSED) {
+                throw ApiException.conflict(ErrorCode.CONFLICT, "已完成或已关闭的任务不能关闭");
+            }
+            if (from != TaskStatus.TODO && from != TaskStatus.IN_PROGRESS && from != TaskStatus.PENDING_ACCEPT) {
+                throw ApiException.conflict(ErrorCode.CONFLICT, "非法状态迁移");
+            }
+            Long lastOperator = tasks.lastTransitionOperator(actor.tenantId(), task.id());
+            boolean contentEdited = task.version() > 0 && TaskStatus.TODO.name().equals(task.status())
+                    && tasks.transitionCount(actor.tenantId(), task.id()) <= 1;
+            if ((lastOperator != null && lastOperator != actor.userId()) || contentEdited) {
+                throw ApiException.conflict(ErrorCode.CONFLICT, "任务已被他人修改");
+            }
+            int updated = tasks.updateVersioned(
+                    actor.tenantId(), task.id(), task.version(),
+                    "status = ?, close_reason = ?, closed_at = ?",
+                    TaskStatus.CLOSED.name(), closeReason, java.sql.Timestamp.from(now));
+            if (updated != 1) {
+                throw ApiException.conflict(ErrorCode.CONFLICT, "任务已被他人更新，请刷新看板");
+            }
+            tasks.insertTransition(
+                    actor.tenantId(), ids.next(), task.id(), from.name(), TaskStatus.CLOSED.name(), "close",
+                    actor.userId(), ActingAgent.current(), closeReason, closeReason,
+                    task.assigneeId(), task.deptId(), TraceIds.current());
+            Map<String, Object> payload = new LinkedHashMap<>();
+            payload.put("action", "close");
+            payload.put("from_status", from.name());
+            payload.put("to_status", TaskStatus.CLOSED.name());
+            payload.put("operator_id", actor.userId());
+            payload.put("assignee_id", task.assigneeId());
+            payload.put("dept_id", task.deptId());
+            payload.put("is_leaf", task.leaf());
+            payload.put("close_reason", closeReason);
+            payload.put("closed_at", now.toString());
+            outbox.append(new OutboxRecord(
+                    actor.tenantId(), "task", task.id(), "task.status_changed", payload, traceparent()));
+            audit.record(success(actor, "TASK_CLOSE", task.id(), Map.of(
+                    "from_status", from.name(),
+                    "to_status", TaskStatus.CLOSED.name(),
+                    "close_reason", closeReason)));
+        }
+        return new IdsResponse(idsToClose);
+    }
+
+    private static int createdIndex(List<SubtaskBatchRequest.SubtaskItemRequest> items, SubtaskBatchRequest.SubtaskItemRequest target) {
+        int index = 0;
+        for (SubtaskBatchRequest.SubtaskItemRequest item : items) {
+            if (item == target) {
+                return item.index() == null ? index : item.index();
+            }
+            index++;
+        }
+        return 0;
+    }
+
     private void applyTransition(TeamPrincipal actor, TaskRow task, TaskAction action, String reason, String closeReason) {
         TaskStatus from = TaskStatus.valueOf(task.status());
         if (from == TaskStatus.CLOSED) {
@@ -447,7 +669,7 @@ public class TaskService {
         String transitionReason = action == TaskAction.close ? closeReason : (reason.isBlank() ? null : reason);
         tasks.insertTransition(
                 actor.tenantId(), ids.next(), task.id(), from.name(), to.name(), action.name(),
-                actor.userId(), null, transitionReason, action == TaskAction.close ? closeReason : null,
+                actor.userId(), ActingAgent.current(), transitionReason, action == TaskAction.close ? closeReason : null,
                 task.assigneeId(), task.deptId(), TraceIds.current());
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("action", action.name());

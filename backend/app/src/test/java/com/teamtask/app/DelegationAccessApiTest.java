@@ -161,13 +161,13 @@ class DelegationAccessApiTest extends AbstractIntegrationTest {
                         .header("Idempotency-Key", "deleg-write-missing-api")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{}"))
-                .andExpect(status().isNotFound());
+                .andExpect(status().isUnprocessableEntity());
         mockMvc.perform(put("/api/v1/reports/" + LocalDate.now() + "/draft")
                         .header("Authorization", "Bearer " + reportWrite)
                         .header("Idempotency-Key", "deleg-report-missing-api")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{}"))
-                .andExpect(status().isNotFound());
+                .andExpect(status().isUnprocessableEntity());
     }
 
     @Test

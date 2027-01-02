@@ -10,6 +10,7 @@ import com.teamtask.auth.RefreshTokenService;
 import com.teamtask.auth.TeamAuthentication;
 import com.teamtask.common.error.ErrorCode;
 import com.teamtask.common.error.ErrorDetail;
+import com.teamtask.common.security.ActingAgent;
 import com.teamtask.common.security.ActiveAccount;
 import com.teamtask.common.security.ActiveAccountLoader;
 import com.teamtask.common.security.TeamPrincipal;
@@ -87,6 +88,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         } finally {
             SecurityContextHolder.clearContext();
             TenantContext.clear();
+            ActingAgent.clear();
         }
     }
 
@@ -158,6 +160,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                 actor,
                 traceId,
                 scopes));
+        ActingAgent.set(actor);
         return true;
     }
 

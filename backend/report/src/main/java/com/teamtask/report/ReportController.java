@@ -9,13 +9,17 @@ import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import org.springframework.security.core.Authentication;
+import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+
+import java.time.LocalDate;
 
 @RestController
 @RequestMapping("/api/v1/reports")
@@ -42,6 +46,15 @@ public class ReportController {
     @Operation(summary = "创建或更新本人草稿。必须带 Idempotency-Key")
     public ReportResponse create(Authentication authentication, @Valid @RequestBody ReportWriteRequest request) {
         return reports.create(principal(authentication), request);
+    }
+
+    @PutMapping("/{date}/draft")
+    @Operation(summary = "写入本人指定日期的日报草稿，不代提交。必须带 Idempotency-Key")
+    public ReportResponse saveDraft(
+            Authentication authentication,
+            @PathVariable @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date,
+            @RequestBody ReportDraftWriteRequest request) {
+        return reports.saveAiDraft(principal(authentication), date, request);
     }
 
     @PostMapping("/{id}/submit")
