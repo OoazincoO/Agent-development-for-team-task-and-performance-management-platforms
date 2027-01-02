@@ -251,38 +251,37 @@ public class ReportService {
                 problems = content.path("summary").asText("");
             }
             String tomorrow = joinTexts(content.path("planTomorrow"));
+            List<String> workTexts = new ArrayList<>();
+            collectTexts(content.path("done"), workTexts);
+            collectTexts(content.path("inProgress"), workTexts);
             List<ReportRepository.ItemRow> items = new ArrayList<>();
             JsonNode hours = content.path("hours");
-            if (hours.isArray()) {
+            if (hours.isArray() && !hours.isEmpty()) {
+                int workIndex = 0;
                 for (JsonNode hour : hours) {
-                    BigDecimal value = hour.path("value").isNumber()
-                            ? hour.get("value").decimalValue()
-                            : new BigDecimal(hour.path("value").asText("0"));
-                    if (value.multiply(BigDecimal.valueOf(2)).stripTrailingZeros().scale() > 0
-                            || value.compareTo(new BigDecimal("0.5")) < 0) {
-                        throw ApiException.unprocessable("耗时必须是 0.5 小时的倍数");
-                    }
+                    BigDecimal value = parseHours(hour);
                     String taskRef = hour.path("taskRef").asText("");
                     Long taskId = parseTaskRef(taskRef);
-                    String text = firstText(content.path("done"), taskRef);
-                    if (text.isBlank()) {
-                        text = firstText(content.path("inProgress"), taskRef);
-                    }
-                    if (text.isBlank()) {
-                        text = content.path("summary").asText("登记工时");
-                    }
+                    String text = workIndex < workTexts.size()
+                            ? workTexts.get(workIndex++)
+                            : fallbackItemText(content);
                     items.add(new ReportRepository.ItemRow(ids.next(), taskId, text, value));
                 }
-            }
-            if (items.isEmpty()) {
-                String text = content.path("summary").asText("");
-                if (text.isBlank()) {
-                    text = firstText(content.path("done"), "");
+                if (workIndex < workTexts.size()) {
+                    ReportRepository.ItemRow last = items.remove(items.size() - 1);
+                    StringBuilder merged = new StringBuilder(last.content());
+                    while (workIndex < workTexts.size()) {
+                        merged.append("；").append(workTexts.get(workIndex++));
+                    }
+                    items.add(new ReportRepository.ItemRow(last.id(), last.taskId(), merged.toString(), last.hours()));
                 }
-                if (text.isBlank()) {
-                    text = "AI 日报草稿";
+            } else if (!workTexts.isEmpty()) {
+                for (String text : workTexts) {
+                    items.add(new ReportRepository.ItemRow(ids.next(), null, text, new BigDecimal("0.5")));
                 }
-                items.add(new ReportRepository.ItemRow(ids.next(), null, text, new BigDecimal("0.5")));
+            } else {
+                items.add(new ReportRepository.ItemRow(
+                        ids.next(), null, fallbackItemText(content), new BigDecimal("0.5")));
             }
             return new MappedDraft(problems, tomorrow, items);
         }
@@ -306,29 +305,32 @@ public class ReportService {
         return String.join("；", parts);
     }
 
-    private static String firstText(JsonNode array, String taskRef) {
+    private static void collectTexts(JsonNode array, List<String> target) {
         if (array == null || !array.isArray()) {
-            return "";
+            return;
         }
-        for (JsonNode item : array) {
-            if (taskRef != null && !taskRef.isBlank()) {
-                boolean matched = false;
-                for (JsonNode ref : item.path("refs")) {
-                    if (taskRef.equals(ref.asText())) {
-                        matched = true;
-                        break;
-                    }
-                }
-                if (!matched && item.has("taskRef") && !taskRef.equals(item.path("taskRef").asText())) {
-                    continue;
-                }
-            }
+        array.forEach(item -> {
             String text = item.path("text").asText("");
             if (!text.isBlank()) {
-                return text;
+                target.add(text);
             }
+        });
+    }
+
+    private static BigDecimal parseHours(JsonNode hour) {
+        BigDecimal value = hour.path("value").isNumber()
+                ? hour.get("value").decimalValue()
+                : new BigDecimal(hour.path("value").asText("0"));
+        if (value.multiply(BigDecimal.valueOf(2)).stripTrailingZeros().scale() > 0
+                || value.compareTo(new BigDecimal("0.5")) < 0) {
+            throw ApiException.unprocessable("耗时必须是 0.5 小时的倍数");
         }
-        return "";
+        return value;
+    }
+
+    private static String fallbackItemText(JsonNode content) {
+        String summary = content.path("summary").asText("");
+        return summary.isBlank() ? "AI 日报草稿" : summary;
     }
 
     private static Long parseTaskRef(String taskRef) {
